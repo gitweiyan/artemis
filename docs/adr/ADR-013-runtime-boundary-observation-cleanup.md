@@ -56,3 +56,27 @@ Observation also had two contracts (`ObserveResult` and `ScreenData`) and severa
 ## 5. Rollback
 
 Revert the relevant PR together with its tests. Do not restore Controller passthrough or lease clearing-before-unlink behavior. If observation port migration must be rolled back, keep the explicit `DeviceSession` authority rule and revert only the reporting shape.
+
+## 6. Addendum 2026-11-14 — Host cleanup registry lifetime
+
+The first implementation created a new `SessionCleanupRegistry` inside every
+`AgentBase._init_internal()`. That was safe for one run but violated the cleanup
+ownership rule across `clean() -> init()`: the Agent could drop the last
+reference to a `MANUAL_REQUIRED` Session whose adapter or lease was still held.
+
+Decision:
+
+- the registry is created once per Agent instance and survives `clean()`;
+- `init()` performs one bounded recovery pass before device setup; any remaining
+  Session raises `PendingCleanupError`;
+- `clean()` returns `SessionCleanupSummary`, including pending/manual-required
+  reports, rather than reporting a clean stop while residue remains;
+- `init(..., allow_pending_cleanup=True)` is the explicit risk-acceptance
+  override and leaves the old Session in the registry;
+- operator recovery is exposed as `manual_recover_cleanup(session_id)` and
+  `retry_pending_cleanup()`.
+
+Evidence: `tests/unit/sdk/test_agent_cleanup_recovery.py` covers the real
+`DeviceSession` + `LeaseSet` + `safe_unlink=False` lifecycle through
+`clean()`, refused `init()`, manual recovery, resource reacquisition, and a
+successful `init()` on the same Agent/registry.

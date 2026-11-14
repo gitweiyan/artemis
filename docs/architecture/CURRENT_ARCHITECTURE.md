@@ -52,8 +52,9 @@ L5 Target / Host Environment
 4. Register `action_service.close` in the Session cleanup barrier when a Session exists.
 5. Publish `ctx.reflex_tool_declarations`.
 
-`AgentBase._init_internal` creates one `SessionCleanupRegistry` per Host Agent and
-passes it to `ArtemisContext.cleanup_registry`.
+`AgentBase._init_internal` creates one `SessionCleanupRegistry` per Host Agent,
+reuses that same object across `clean()` / `init()`, and passes it to
+`ArtemisContext.cleanup_registry`.
 
 ### 2.2 Action path
 
@@ -137,10 +138,22 @@ state and is retried; `LeaseSet` removes only successfully released leases.
 
 `SessionCleanupRegistry` is Host Runtime owned and receives incomplete Sessions
 from `ArtemisContext.__aexit__` before the Context releases its active reference.
+It belongs to the Agent object for its whole lifetime: `clean()` does **not**
+discard it, and a later `init()` reuses the same registry. Replacing it would
+drop the only owner of a Session whose UVC/Serial handle or ResourceLease is
+still held.
+
 `AgentBase._recover_pending_sessions()` runs one bounded `retry_pending()` pass
-after each task and during `clean()`; unrecovered sessions are logged as
-`MANUAL_REQUIRED`. Context cleanup uses a capture boundary so unexpected ordinary
-exceptions are registered before the active reference is released. A cancelled
+after each task and during `clean()`; unrecovered sessions are marked
+`MANUAL_REQUIRED`. `clean()` returns a `SessionCleanupSummary` (`reports`,
+`pending`, `manual_required`, `retryable`, `error`, `is_clean`) instead of only
+logging that the Agent stopped. `init()` runs the same recovery pass and raises
+`PendingCleanupError` when any Session remains pending. The only override is the
+explicit `init(..., allow_pending_cleanup=True)` risk acceptance; it is not the
+default and does not remove the old Session from the registry.
+
+Context cleanup uses a capture boundary so unexpected ordinary exceptions are
+registered before the active reference is released. A cancelled
 `retry_cleanup()` always leaves `RETRYABLE`.
 
 ### Manual recovery procedure
@@ -151,9 +164,14 @@ exceptions are registered before the active reference is released. A cancelled
 2. Inspect `retained`, `errors`, and `previous_errors`.
 3. Fix the physical/adapter cause (close the process, release the handle, remove
    the stale resource only after confirming its owner).
-4. Call `await registry.manual_recover(session_id)` once the cause is cleared.
+4. Call `await agent.manual_recover_cleanup(session_id)` (or
+   `await registry.manual_recover(session_id)`) once the cause is cleared.
 5. If it still fails, the report returns to `MANUAL_REQUIRED`; repeat the
    operator diagnosis. Never delete another process's lock file blindly.
+6. Only after the summary is clean may the same Agent call `init()` again.
+
+The Agent-level entry points are `agent.cleanup_summary()`,
+`agent.retry_pending_cleanup()`, and `agent.manual_recover_cleanup(session_id)`.
 
 ### 2.5 Device fault classification
 
@@ -217,7 +235,7 @@ CREATED / DISPATCHED -> ADAPTER_ACKNOWLEDGED -> OBSERVED_EFFECT
 | LangChain DTO isolation | Complete | `actions/results.py` has no LangChain import; interface adapter |
 | Session cleanup state/report/retry | Complete | `CleanupState`, `SessionCloseReport`, retry/manual tests |
 | Host cleanup recovery | Complete | bounded `retry_pending` after task/clean, `manual_recover`, manual-required result |
-| Host CleanupRegistry | Complete | AgentBase creates/injects; Context registration test |
+| Host CleanupRegistry | Complete | stable Agent-lifetime registry; Context registration; clean/init refusal test |
 | Lease failure retention | Complete | `safe_unlink=False` and retry tests |
 | UVC inventory/config | Complete for code; real multi-card unavailable | schema/config/CLI/factory tests |
 | Device fault classification | Complete | processing/capture/transport tests |
