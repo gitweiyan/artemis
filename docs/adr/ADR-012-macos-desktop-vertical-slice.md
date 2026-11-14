@@ -1,273 +1,237 @@
-# ADR-012: macOS Desktop Vertical Slice and P9-B Activation
+# ADR-012: macOS Device Runtime Vertical Slice
 
-- **Status:** Proposed
-- **Date:** 2026-11-10
+- **Status:** Proposed (revised 2026-11-14; not yet Accepted)
+- **Date:** 2026-11-14
 - **Owners:** ARTEMIS architecture maintainers
-- **Blocks:** Phase 7 implementation；P9-B（BaseDeviceDriver Mobile 专属 API 退役）
-- **Related:** 契约 §9/§12；[MACOS_PROFILE_DESIGN.md](../architecture/MACOS_PROFILE_DESIGN.md)；[ADR-003](ADR-003-device-identity-session-resource-ownership.md)、[ADR-004](ADR-004-action-intent-command-receipt.md)、[ADR-005](ADR-005-adapter-registry-profile-builder.md)、[ADR-010](ADR-010-platform-extensions-semantic-actions.md)、[ADR-012 design fixtures](../../tests/fixtures/macos)
+- **Blocks:** Phase 7 production implementation; P9-B (retirement of Mobile-specific BaseDeviceDriver APIs)
+- **Related:** ARCHITECTURE_CONTRACT.md, DEVICE_ACCESS_ARCHITECTURE.md, DEVICE_ACCESS_MIGRATION_PLAN.md, MACOS_PROFILE_DESIGN.md, ADR-003/004/005/010, tests/fixtures/macos
 
-> 状态说明：本 ADR 当前为 **Proposed**。Phase 7 的生产 Adapter、真实 Mac smoke 和 P9-B 清理都不得在批准前执行。
-
----
-
-## 1. Context and problem
-
-Phase 7 已交付 `docs/architecture/MACOS_PROFILE_DESIGN.md` 与 Mock fixtures，但明确是 **design-only**：
-
-- 没有生产 `MacOSObservationAdapter`/`MacOSInputAdapter`；
-- 没有真实 Mac capability evidence；
-- P9-B 仍被阻塞，因为还没有一个真实非 Android/iOS Profile 通过 Adapter Contract/Integration Test；
-- `artemis/platform/darwin.py` 只是 Host OS PAL（Application Support 路径、进程树、Homebrew），不是被控 Mac 的 Target Adapter。
-
-本机环境证据（2026-11-10）：
-
-- macOS `26.4`（Build `25E246`），Apple M5 Pro，内置 Retina + 外接显示器；
-- PyObjC `Quartz`/`AppKit`/`Foundation` 可导入；
-- `ScreenCaptureKit`、`ApplicationServices` Python module 当前不可导入；
-- `/usr/sbin/screencapture`、`/usr/bin/osascript` 可用；
-- `cliclick`、`mss` 不可用；
-- `artemis/drivers/macos` 尚不存在。
-
-因此必须先决定：第一片真实 macOS 纵向切片用什么目标、采集/输入/AX 后端、权限和验收任务，以及 P9-B 的解除条件。
+> This ADR is a proposed implementation decision. It does not authorize P9-B or claim that a production macOS adapter, remote Device Channel, or real-Mac evidence already exists.
 
 ---
+
+## 1. Context
+
+The current branch has a stable Android/iOS Device Runtime contract baseline, but macOS remains design-only:
+
+- DeviceSession owns multiple perception sources, control sinks and resource leases.
+- CapabilityManifest / CapabilityView distinguish declared, available, verified, unavailable and unknown capabilities.
+- Android has a software-oriented ADB/UIAutomator/helper path.
+- iOS has an established external UVC + ESP32/TinyUSB HID path.
+- artemis/platform/darwin.py is the ARTEMIS Host OS PAL, not a controlled-macOS adapter.
+- artemis/drivers/macos does not yet contain a production target adapter.
+- UIElement is a flat compatibility projection (text, bounds, resource_id), not a complete AX/UI hierarchy wire contract.
+- In-process ObservationPort / ActionDispatchPort contracts do not constitute a remote Agent-to-Runtime protocol.
+
+The product requirement is that the Agent Backend may run on a different machine. The target Mac must therefore host only the platform-facing Runtime component; it must not host or duplicate the Planner/LLM/Agent orchestration.
+
+The architecture also permits an External Hardware Runtime (UVC + HID) when software installation is unavailable. That is a separate access topology and is not required to implement the first macOS software slice.
 
 ## 2. Decision drivers
 
-1. **真实证据**：不能用 Mock、`screencapture` 成功或 CGEvent 返回成功代替 UI 验收。
-2. **最小纵向切片**：先捕获一个窗口、读取窗口/焦点/可选 AX、做一次可验证的点击/键盘/文本，再扩展。
-3. **权限诚实**：Screen Recording、Accessibility、Automation、Input Monitoring 分别探测；不可用即 `capability_unavailable`。
-4. **不污染 Host PAL**：`artemis/platform/darwin.py` 保持 Host 职责；被控 Mac 走 `artemis/drivers/macos` + Profile。
-5. **可回滚**：不删除 `BaseDeviceDriver`，`macos.desktop` 注册为附加 Profile；P9-B 只在真实测试通过后单独清理。
-6. **可测试**：Mock fixtures 先于生产 Adapter；真实 Mac smoke 单独标记 hardware。
-7. **不复制 Agent**：macOS 只新增 Adapter/Profile/Extension，不改 Planner/Operator/Checker。
-
----
+1. **Agent/Runtime separation:** the Agent Backend may be local or remote; the macOS Runtime executes on the target Mac.
+2. **No platform branch in Agent:** macOS differences stay in L4 adapters/Profile and transport.
+3. **Capability truthfulness:** permission, helper, capture and input capabilities are probed and evidence-backed.
+4. **Structured observation:** the AX result must be represented in a versioned, transport-safe DTO, not a native AX object or lossy text-only list.
+5. **Safe input:** process-targeted input is preferred when supported; global foreground input is an explicitly declared mode, not a silent fallback.
+6. **Evidence:** dispatch ACK, observed UI effect and goal verification remain separate.
+7. **Incremental implementation:** preserve Android/iOS behavior, existing compatibility facades and Reflex runtime.
 
 ## 3. Considered options
 
-### Option A — 只用 shell（`screencapture` + AppleScript + `osascript`）
+### A — Run the full Agent on the target Mac
 
-- Benefits: 无新 Python 依赖；可快速验证权限和窗口。
-- Costs: 文本解析脆弱；AX 树能力有限；键盘/鼠标事件仍要 PyObjC 或额外工具；难以做结构化错误/端口。
+Rejected. It couples task orchestration, model access and Agent lifecycle to the target machine. It also fails the remote-backend deployment requirement.
 
-### Option B — 纯 PyObjC 原生（ScreenCaptureKit + ApplicationServices + Quartz）
+### B — Install a thin macOS Device Runtime on the target Mac
 
-- Benefits: 类型化、性能好、可做完整 AX/CGEvent。
-- Costs: 当前环境缺 `ScreenCaptureKit`/`ApplicationServices` module；依赖安装和 TCC 调试成本高；首片可能被环境阻塞。
+**Recommended.** A signed Companion / user-session Runtime provides local AX, window, capture and input access. It communicates with the Agent Backend through a Device Channel. Only platform I/O and Session/resource ownership live on the target.
 
-### Option C — 混合：`screencapture` 采集 + PyObjC CGEvent 输入 + AX 后端可替换（推荐）
+### C — External UVC + HID bridge only
 
-- Benefits: 首片能立即产生真实帧和输入；输入/坐标先打通；AX 可用 PyObjC ApplicationServices（后续安装）或 `osascript`/System Events 兼容；采集后续可替换为 ScreenCaptureKit Adapter。
-- Costs: 采集是 subprocess，延迟/错误面比原生大；AX 兼容路径需要明确降级；长期仍应迁到原生采集。
+Valid as a separate access topology when the Mac exposes a compatible video output and accepts the selected HID device. It cannot provide AX hierarchy and is not a universal fallback. It remains optional and outside the first software vertical slice.
 
-**选择：Option C。**
+### D — Hybrid local Runtime + external bridge
 
----
+Supported by the overarching architecture but deferred. It requires explicit per-source/per-sink precedence, capability evidence and duplicate-action prevention.
 
-## 4. Proposed decision
+## 4. Proposed decisions
 
-### D1 — 首个 Target 是本机（self-host）Mac
+### D1 — Deployment boundary
 
-第一片真实切片以当前这台 Mac 作为被控 Target，设备 ID 建议 `macos-desktop-self`。Host ARTEMIS 与 Target 可以是同一台机器，但身份和权限边界仍按“Host PAL ≠ Target Adapter”处理：
+- The controlled Mac runs a macOS Device Runtime in the logged-in interactive user session.
+- The Agent Backend may run on the same Mac, another workstation or a remote server.
+- The Runtime owns OS handles, TCC permission checks, capture processes, input state, DeviceSession, ResourceLease and cleanup.
+- The Agent owns planning, task state, validation and goal verification.
+- The Runtime initiates an authenticated outbound Device Channel connection where practical; do not require an inbound public listener on the target Mac.
+- A LaunchAgent or user-launched Companion is acceptable. A root daemon without the interactive user's GUI/TCC context is not the default execution model.
 
-- Host PAL：路径、临时目录、进程、Homebrew；
-- Target Adapter：`artemis/drivers/macos` 中的观察/输入/窗口；
-- 不得把 `platform.darwin` 的存在当作 Target 能力。
+### D2 — Access topology
 
-后续若接第二台 Mac，只新增 Target endpoint/远程传输，不复制 Profile/Agent。
+The first macos.desktop Profile is Software Runtime. The Profile must not infer this from platform_family=macos; it is selected because the required local adapters and permissions are actually available.
 
-### D2 — `macos.desktop` Profile 与能力
+The architecture allows a future macos.external_uvc_hid or hybrid Profile only after physical display-output and HID compatibility are demonstrated. Do not add a fake fallback or advertise UVC/HID when there is no valid endpoint.
 
-首片 required capabilities：
+### D3 — Capture and window metadata
 
-- `frame.capture`
-- `window.inspect`
-- `window.focus`
-- `pointer.absolute`
-- `keyboard.key`
-- `text.input`
-- `ui_tree.read`（若 Accessibility 不可用则明确 unavailable，不假装有）
+First implementation proposal:
 
-首片 optional：
+- Use /usr/sbin/screencapture as a bounded subprocess for the first real window/display capture.
+- Apply a finite timeout; verify process result, output existence, PNG/JPEG signature and decoded dimensions. Do not trust exit code alone.
+- Prefer a window-scoped capture for the initial Finder smoke. Keep display capture as a separately declared capability/path.
+- Isolate capture behind the macOS Observation Adapter so ScreenCaptureKit can replace or complement it later.
+- Enumerate windows/displays and capture the window identity/frame at observation time. Window IDs are ephemeral and cannot be treated as durable device IDs.
 
-- `ocr.read`
-- `grounding.locate`
-- `device.health`
-- `log.read`
+ScreenCaptureKit is a candidate native backend, not a prerequisite for the first slice. Backend choice must be verified against the supported macOS build and permission behavior.
 
-`ui_tree.read` 在 AX 不可用时可以降级为“不可用 + OCR/窗口元数据”，但必须报告 `capability_unavailable`；不得把窗口标题当作 UI tree。
+### D4 — Accessibility Tree
 
-### D3 — Adapter 分层
+- Use the macOS Accessibility API through a narrow PyObjC adapter.
+- The adapter reads the target application's AX hierarchy locally and normalizes it into the additive UIHierarchySnapshot / UINode contract defined by the Device Access Architecture.
+- The first tree implementation must preserve parent/child links, role, label, value (redacted), enabled/visible/focused state, bounds and supported actions where available.
+- AX references and native objects never cross the Device Channel. A remote action references a snapshot-local node ID or screen target, and the Runtime resolves it locally.
+- osascript / System Events may be used as a diagnostic or explicitly limited read-only fallback only. It must not be reported as a complete AX Tree implementation.
+- AX unavailable, unsupported elements, stale elements and permission denial are distinct outcomes. No silent success or fabricated tree.
+- The existing UIElement contract remains unchanged; a separately tested additive DTO is required before production AX integration.
 
-```text
-macos.desktop Profile (L4)
-  MacOSCaptureAdapter      screencapture/Quartz first; ScreenCaptureKit later
-  MacOSInputAdapter        Quartz CGEvent absolute click/key/Unicode text
-  MacOSWindowAdapter       Quartz window list + NSWorkspace/AppleScript focus
-  MacOSAXAdapter           PyObjC ApplicationServices if available,
-                           osascript/System Events fallback (read-only)
-  MacOSPermissionChecks    TCC probes + remediation
-  MacOSPlatformExtension   AppLifecycle/Navigation/TextInput/TargetAdjuster/Guidance
-```
+### D5 — Input and control
 
-Rules:
+- Implement mouse/keyboard as a macOS ControlSink, independent of the observation source.
+- Prefer process-targeted Quartz events when the implementation spike proves the required mouse/keyboard semantics on the supported OS versions.
+- Do not depend on private WindowServer APIs in the first production slice.
+- Global/foreground input is a separate capability and policy mode. It must be explicit, observable and allowed to take focus; it must not silently replace a failed process-targeted event.
+- If the application must be activated or the foreground changed, dispatch the activation action and then observe the actual active application/window/focus.
+- Text input must verify the focused target. Unicode and multiline behavior must be tested. If pasteboard is used, preserve and restore the user's clipboard and report failures.
+- Held keys/buttons must be released on cancel, error, timeout and Session close.
 
-- `screencapture` subprocess must have a finite timeout and PNG/JPEG validation; failure maps to `capture_timeout`/`transport_error`/`uvc_no_signal` equivalents (macOS-specific reason text, canonical Incident).
-- CGEvent input must release held keys/buttons on cancel/error/session close; a successful `CGEventPost` is only dispatch.
-- AX fallback is read-only; do not use AX write/AppleScript GUI scripting as a success shortcut.
-- Window IDs are ephemeral; frame/action evidence binds `window_id` + `display_id` + `transform_id`.
+### D6 — Permissions as runtime capabilities
 
-### D4 — Coordinate contract
+Probe permissions independently and report the dependent capabilities:
 
-Use the design in `MACOS_PROFILE_DESIGN.md`:
-
-- `HOST_LOGICAL` (points), `DISPLAY_PIXEL`, `WINDOW_POINT`, `WINDOW_PIXEL`, `AGENT_POINT`;
-- multi-display negative origins, Retina scale, window offset, rotation;
-- every frame/action records transform ID; scale/origin/rotation changes invalidate the action (`coordinate_space_mismatch`/`stale_frame`).
-
-### D5 — Permissions are capabilities
-
-Probe at session open and on each degraded action:
-
-| Permission | Required for | Failure |
+| Permission / condition | Dependent capability | Required in first slice |
 |---|---|---|
-| Screen Recording | capture | `capability_unavailable` |
-| Accessibility | AX tree + CGEvent input | `capability_unavailable` |
-| Input Monitoring | optional input observation | `capability_unavailable`/unknown |
-| Automation/Apple Events | app activation via AppleScript | `action_rejected`/`capability_unavailable` |
+| Screen Recording | display/window frame capture | Yes |
+| Accessibility | AX hierarchy and AX metadata | Yes for AX path |
+| Post Events / input authorization | native input path, where enforced by the OS | Probe and verify |
+| Input Monitoring | observation of physical user input, if used by presence monitor | Optional unless that monitor is selected |
+| Automation / Apple Events | app activation/automation through Apple Events | Optional; do not make it a default prerequisite |
 
-A TCC prompt/denial must never be converted into a successful action or a `verified` capability.
+Unknown permission state is not available. Permission denial maps to capability_unavailable with user-actionable remediation. Do not try to bypass TCC. Permission changes may require restarting the relevant capture or Runtime process.
 
-### D6 — First real acceptance task
+### D7 — User presence, cancellation and input safety
 
-Required smoke (hardware, safe, no settings mutation):
+- Add a Runtime-side UserPresenceMonitor where the chosen input-observation permission supports it.
+- A detected user takeover cancels the active Agent action according to policy.
+- Cancellation propagates over the Device Channel and into the local action.
+- The Runtime releases all held keys/buttons before confirming cancellation/cleanup.
+- If user-presence detection is unavailable, report the capability as unavailable and retain the explicit foreground interaction policy; do not claim takeover detection.
 
-1. Capture a frame of a known Finder window (or current app) and record display/window/transform.
-2. Read window list/title/focus; if AX available, read at least one AX element and focus.
-3. Move pointer to a known safe point and click a non-destructive control (e.g. open a Finder window or focus a window); observe the resulting frame/window/focus.
-4. Type ASCII/Unicode into a disposable search field if available; verify text/focus via observation.
-5. Cancel/close and verify held input release.
+### D8 — Remote Device Channel
 
-Acceptance requires structured `ActionResult`, observation evidence, no permission bypass, and no claim of business success from CGEvent/AppleScript return alone.
+The first remote-capable slice uses the shared, versioned Device Channel envelope. At minimum it supports:
 
-### D7 — P9-B activation criteria
+- device registration / heartbeat / capability updates;
+- Session open / close / cleanup report;
+- observe request / screenshot + structured AX snapshot response;
+- mouse/keyboard action dispatch and ActionReceipt;
+- cancellation and held-input release confirmation;
+- trace, observation, frame, window and transform identity.
 
-P9-B may be reconsidered only after:
+Security requirements: authenticated device identity, TLS (mutual authentication or equivalent per-device credentials), request deadlines, bounded payloads, artifact references, redaction and explicit retry/idempotency rules.
 
-- `macos.desktop` passes Port Contract tests (Mock + fixture) **and** the real Mac smoke above;
-- capability evidence is written with macOS build/display/permission fingerprint;
-- `BaseDeviceDriver` Mobile-specific callers have a migration inventory;
-- a separate PR/ADR approves removal of the Mobile-only API.
+No raw AX references, CGEvent instances, process handles or local paths may be sent to the Agent. An ambiguous transport result for a non-idempotent click/key is not automatically replayed; the Agent requests a fresh observation and resolves uncertainty.
 
-Until then, `BaseDeviceDriver`, `UnifiedMobileController`, `artemis/mcp` and Reflex compatibility paths remain.
+### D9 — Coordinates and freshness
 
-### D8 — Non-goals
+Use the coordinate model in MACOS_PROFILE_DESIGN.md, preserving at least:
 
-- No App Store/MDM/remote-control product feature.
-- No full ScreenCaptureKit implementation in the first slice unless it becomes necessary.
-- No delete of Mobile compatibility APIs.
-- No macOS/TV Agent duplication.
-- No claim that Mock fixtures are real-device evidence.
+- HOST_LOGICAL, DISPLAY_PIXEL, WINDOW_POINT, WINDOW_PIXEL, AGENT_POINT;
+- frame ID, window ID, display ID, window frame, display origin, scale/rotation and transform_id;
+- action reference to the source frame/snapshot, window, transform and target point.
 
----
+Window move/resize, display reconfiguration, rotation/scale change or a newer incompatible snapshot invalidates the old coordinate/node reference. Return a typed stale/coordinate error; never silently clamp or execute against a different window.
 
-## 5. Consequences
+### D10 — macOS Profile and adapter structure
 
-### Positive
+    artemis/drivers/macos/
+      profile.py
+      capabilities.py
+      permissions.py
+      errors.py
+      observation/
+        capture.py
+        windows.py
+        accessibility.py
+        hierarchy.py
+        geometry.py
+      control/
+        process_events.py
+        keyboard.py
+        input_state.py
+        pasteboard.py
+      runtime/
+        companion.py
+        presence.py
+        cancellation.py
+        window_session.py
 
-- Gives P9-B a concrete, honest activation path.
-- Reuses existing Profile/Ports/Extension/Coordinate/Evidence contracts.
-- First slice can be tested without waiting for ScreenCaptureKit Python bindings.
-- Clear permission/degradation semantics for a new platform.
+- Register an additive macos.desktop Profile through the existing Adapter/Profile Registry.
+- Reuse DeviceSession, shared Observation/Control contracts, Capability Registry, ResourceLease and Session cleanup.
+- Keep target-specific code out of artemis/platform/darwin.py.
+- Do not add macOS branches to Planner, Operator, Checker, Flash or Pro.
+- Do not embed a second Agent, Session manager or policy engine from another automation framework.
 
-### Negative / trade-offs
+## 5. First acceptance slice
 
-- `screencapture` subprocess latency and error surface; must be replaced or bounded.
-- AX fallback via AppleScript is less structured and must be isolated.
-- CGEvent requires Accessibility; permission state can make the slice look “broken” until granted.
-- P9-B remains blocked for at least one more implementation cycle.
+The first end-to-end target is a disposable Finder window and a harmless text/search field. It must not mutate system settings or credentials.
 
-### Follow-up work
-
-1. Add `artemis/drivers/macos` adapters + Profile registration.
-2. Add real Mac Port Contract fixture runner and permission probes.
-3. Add `artemis macos-smoke` (hardware/manual).
-4. Record capability evidence/fingerprint.
-5. Only then re-evaluate P9-B.
-
----
-
-## 6. Contract and dependency impact
-
-- Layers/domains: L4 macOS Adapter/Profile; no L2/L3 platform branch.
-- Ports/DTOs: existing `PerceptionSource`/`ControlSink`/`ScreenGeometry`/`DeviceSession`/`CapabilityManifest`; no new platform-specific fields on `DeviceSession`.
-- Capability IDs: existing ADR-001 catalog only; `ui_tree.read` may be `unavailable` if AX absent.
-- Adapters/Profiles: new `artemis/drivers/macos` and `macos.desktop` profile; optional ScreenCaptureKit/AX backends.
-- Import direction: `agents`/`graph`/`interfaces` must not import PyObjC or macOS driver; host PAL remains separate.
-- Compatibility: additive; no public removal.
-
----
-
-## 7. Migration plan
-
-| Step | Content | Behavior |
+| ID | Acceptance | Evidence |
 |---|---|---|
-| 7a | Mock fixtures + Port Contract tests (already designed) | none |
-| 7b | `MacOSCaptureAdapter`/window metadata/permission probe | new macOS only |
-| 7c | `MacOSInputAdapter` CGEvent + release | new macOS only |
-| 7d | AX adapter (PyObjC or osascript fallback) | new macOS only |
-| 7e | Profile registration + real Mac smoke | new macOS only |
-| P9-B | After real smoke + inventory, separate cleanup | removes only proven unused Mobile APIs |
+| M1 | Runtime starts in logged-in user session and registers device identity | Runtime log + device registration |
+| M2 | Permission matrix reports Screen Recording / Accessibility / input states honestly | capability snapshot |
+| M3 | Enumerate display/window/focus metadata | window/display descriptor |
+| M4 | Capture a known Finder window with timeout/output validation | frame artifact + geometry |
+| M5 | Read Finder AX hierarchy and normalize it | UIHierarchySnapshot fixture + real node sample |
+| M6 | Reject stale snapshot/node/window/transform references | typed stale error test |
+| M7 | Send a safe pointer action through the selected input mode | ActionReceipt |
+| M8 | Send ASCII, CJK, emoji and multiline text into a disposable field | post-observation evidence |
+| M9 | User takeover or cancellation stops the action | cancellation trace |
+| M10 | Cancel/error/close releases every held key/button | input-state report |
+| M11 | Device Channel works with Agent Backend on a different process/machine | remote observe/action trace |
+| M12 | Re-observation proves the UI effect; Checker alone verifies the user goal | ObservationEvidence + RunOutcome |
 
-**Non-goals:** no TV, no ScreenCaptureKit requirement, no Agent duplication.
+Mock and fixture tests are necessary but do not satisfy the real-Mac acceptance. Record macOS version/build, Runtime/adapter versions, display configuration, permission states, device/session IDs, observation/frame/snapshot IDs, action receipts, post-observations and cleanup report.
 
----
+## 6. P9-B activation gate
 
-## 8. Verification and evidence
+P9-B remains blocked until all of the following are true:
 
-### Unit / Contract
+1. The macOS Profile passes the same public Adapter Contract suite as Android/iOS.
+2. The real-Mac M1–M12 smoke passes, including remote Device Channel execution.
+3. Capability evidence is stored with OS/build, permission and display fingerprint.
+4. All remaining BaseDeviceDriver Mobile-specific callers have a migration inventory.
+5. A separate PR/ADR explicitly approves each compatibility API removal.
 
-- Mock display/AX/input/permission fixtures (already in `tests/fixtures/macos/`).
-- Capture timeout/invalid PNG/empty window list.
-- CGEvent dispatch/release/cancel.
-- Coordinate transforms for multi-display/Retina/rotation/window offset.
-- Permission matrix never maps unknown to available.
-- Profile composition/capability truthfulness.
+This ADR does not itself authorize removal of BaseDeviceDriver, UnifiedMobileController, legacy MCP helpers or Reflex compatibility paths.
 
-### Real Mac (hardware/manual)
+## 7. Non-goals
 
-- Run the D6 smoke on this Mac; record macOS version/build, display IDs/scales/origins, permissions, window, frame, pointer path, action receipt, post-observation.
-- Separate “Mock passed” from “real Mac passed” in the report.
+- Running the Agent/LLM/Planner on the controlled Mac.
+- App Store / MDM distribution in the first slice.
+- Requiring ScreenCaptureKit before the first capture smoke.
+- Requiring AX semantic actions for every control; mouse/keyboard remain the baseline actuation contract.
+- Treating System Events output as a guaranteed complete AX Tree.
+- Making UVC + HID a mandatory macOS fallback.
+- Rewriting Android/iOS drivers or the Agent Core.
+- Activating P9-B as part of the macOS adapter PR.
 
-### P9-B Gate
+## 8. Rollback
 
-Only after real Mac contract/integration evidence and a migration inventory.
+The macOS Profile is additive. Disable/unregister it without affecting Android/iOS. If capture, AX, input permissions or remote transport fail, preserve the existing profiles and keep macOS capability unavailable. No compatibility API is removed and no schema migration is required by this ADR alone.
 
----
-
-## 9. Rollback
-
-- macOS Profile is additive; unregister/disable it without changing Android/iOS behavior.
-- If `screencapture`/CGEvent proves unreliable, keep the adapter disabled and continue with Mock/contract tests; do not replace platform branches in Agent core.
-- No database/schema migration is required for the first slice.
-- P9-B remains untouched until explicitly approved.
-
----
-
-## 10. Security and safety
-
-- TCC permission prompts must be visible/actionable; no bypass.
-- Never record passwords, full screen contents, or credential UI in ordinary traces; use artifact references/retention policy.
-- Non-idempotent actions are not auto-retried; stale display/window/frame rejects.
-- Input release on cancel/error/close is mandatory.
-- A successful CGEvent/AppleScript call is only dispatch; UI verification is separate.
-- Do not use AX write actions as a shortcut when a physical input + observation is required.
-
----
-
-## 11. Decision log
+## 9. Decision log
 
 | Date | Status | Change | Rationale |
 |---|---|---|---|
-| 2026-11-10 | Proposed | Initial vertical-slice proposal | Phase 7 design exists but no real macOS evidence; P9-B needs a concrete gate |
+| 2026-11-10 | Proposed | Initial self-host macOS proposal | First macOS vertical slice |
+| 2026-11-14 | Proposed | Rewritten around Software / External Hardware / Hybrid access and remote Agent separation | Agent Backend may be remote; AX must use a structured transport-safe contract |

@@ -46,6 +46,16 @@ ARTEMIS 是一个**面向可观察、可交互数字设备的通用硬件操控 
 
 ---
 
+### 0.4 Device Access Topology（设备接入拓扑）
+
+ARTEMIS 将目标平台与设备接入方式分开建模。设备可以通过设备侧 Software Runtime、External Hardware Runtime（例如 UVC + HID），或二者组合（Hybrid Runtime）接入。接入拓扑不是平台属性；Android/macOS 不保证只能使用软件方式，iOS 当前也不代表所有未来实现都必须固定为某一种硬件。
+
+- Agent Backend 可与目标设备分离部署；平台 I/O、OS 权限、硬件句柄、Session 与资源租约由设备侧 Device Access Runtime 持有。
+- Observation Source、Control Sink、Transport Adapter 独立组合，不把“截图 + UI Tree + Native Input”或“UVC + HID”固化成不可拆分的模式。
+- Agent 只消费 CapabilityView、标准 Observation/Action/Evidence；不得根据平台名或 access topology 直接选择驱动。
+- 远程部署必须通过版本化、鉴权的 Device Channel；平台原生对象和句柄不得跨通道传输。
+- 完整规则见 [DEVICE_ACCESS_ARCHITECTURE.md](DEVICE_ACCESS_ARCHITECTURE.md)。本文档为规范性契约；该文档对接入拓扑、远程边界和迁移要求作进一步定义。
+
 ## 1. 现状与目标：哪些已经有，哪些是目标
 
 本契约以当前分支实际代码为基础，不把已存在的实现重复列为待建设。
@@ -182,6 +192,16 @@ MUST：
 MUST NOT：
 
 - 依赖 Planner、Operator、Checker、Prompt、LangGraph State 或 MCP Server。
+
+#### Device Access Runtime topology requirements
+
+- MUST support Software Runtime, External Hardware Runtime and Hybrid Runtime as deployment/composition topologies, without equating them to platform families.
+- MUST compose Observation Sources and Control Sinks independently; a Profile may constrain compatible adapters but MUST NOT turn access topology into an Agent platform branch.
+- MUST keep native OS objects, hardware handles and transport connections inside the Device Access Runtime.
+- MUST use a versioned authenticated Device Channel when Agent Backend and Device Runtime are deployed separately.
+- MUST make capability loss, stale observations, action ambiguity and input-release outcomes explicit.
+- SHOULD preserve current Android/iOS Profile behavior while adding alternate compositions additively.
+
 - 自己理解自然语言业务目标或规划多步骤任务。
 - 把某个平台可用的能力伪装成所有设备共有能力。
 

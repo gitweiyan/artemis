@@ -9,6 +9,8 @@
 
 ---
 
+> **Deployment boundary:** the controlled Mac runs only the platform-facing Device Runtime in the logged-in user session. The Agent Backend may run on another machine. The Runtime owns AX/Window/Screen/Input handles and connects through the versioned Device Channel. This is the Software Runtime topology; UVC + HID remains a separately selectable external topology when physically compatible.
+
 ## 1. Target identity and Profile
 
 | Field | Value |
@@ -194,3 +196,12 @@ No production `MacOSObservationAdapter`/`MacOSInputAdapter` is added in Phase 7.
 - no promise that `artemis/platform/darwin.py` provides target control;
 - no TV/Remote semantics (Phase 8);
 - no bypass of TCC permissions or hidden background control.
+
+
+## 9. Remote Agent and external-hardware compatibility
+
+- The macOS Companion / Runtime is local to the target Mac; it is not the Agent Backend.
+- Runtime-to-Agent communication uses the shared Device Channel. In-process ObservationPort / ActionDispatchPort calls alone do not satisfy remote deployment.
+- AX nodes are normalized to the shared UIHierarchySnapshot / UINode DTO before transport. AXUIElement references never leave the Runtime.
+- The first macos.desktop slice is software-only. A future UVC + HID Profile may be added for a Mac with verified video-output and HID paths; it is not an automatic fallback and is not required for the first smoke.
+- Observation and control adapters remain independently composable. DeviceSession owns all participating adapters and leases.
