@@ -3,14 +3,87 @@
 from __future__ import annotations
 
 import asyncio
-from typing import TYPE_CHECKING
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Any
 
 from artemis.runtime.cleanup_errors import CleanupErrorCapture
 
 if TYPE_CHECKING:
     from artemis.devices.session import DeviceSession, SessionCloseReport
 
-__all__ = ["SessionCleanupRegistry"]
+__all__ = [
+    "PendingCleanupError",
+    "SessionCleanupRegistry",
+    "SessionCleanupSummary",
+]
+
+
+def _report_state(report: Any) -> str:
+    state = getattr(report, "cleanup_state", None)
+    return str(getattr(state, "value", state) or "")
+
+
+@dataclass(frozen=True)
+class SessionCleanupSummary:
+    """Structured result of one Host cleanup pass.
+
+    ``reports`` includes every Session attempted in this pass. ``pending`` is the
+    subset still holding resources; it must be resolved before a new Agent run
+    lifecycle starts.
+    """
+
+    reports: tuple[SessionCloseReport, ...] = ()
+    error: str | None = None
+
+    @property
+    def pending(self) -> tuple[SessionCloseReport, ...]:
+        return tuple(
+            report for report in self.reports if not getattr(report, "cleanup_complete", False)
+        )
+
+    @property
+    def manual_required(self) -> tuple[SessionCloseReport, ...]:
+        return tuple(
+            report for report in self.pending if _report_state(report) == "manual_required"
+        )
+
+    @property
+    def retryable(self) -> tuple[SessionCloseReport, ...]:
+        return tuple(report for report in self.pending if _report_state(report) == "retryable")
+
+    @property
+    def is_clean(self) -> bool:
+        return self.error is None and not self.pending
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            "clean": self.is_clean,
+            "error": self.error,
+            "reports": [
+                report.as_dict() if hasattr(report, "as_dict") else repr(report)
+                for report in self.reports
+            ],
+            "pending": [str(getattr(report, "session_id", "?")) for report in self.pending],
+            "manual_required": [
+                str(getattr(report, "session_id", "?")) for report in self.manual_required
+            ],
+            "retryable": [str(getattr(report, "session_id", "?")) for report in self.retryable],
+        }
+
+
+class PendingCleanupError(RuntimeError):
+    """Re-initialization was refused because a prior Session still owns resources."""
+
+    def __init__(self, summary: SessionCleanupSummary):
+        self.summary = summary
+        pending = summary.pending
+        ids = ", ".join(str(getattr(report, "session_id", "?")) for report in pending) or "unknown"
+        detail = f"; recovery error: {summary.error}" if summary.error else ""
+        super().__init__(
+            "Agent initialization refused: incomplete DeviceSession cleanup remains "
+            f"for {ids}{detail}. Retry cleanup or explicitly accept the residue risk "
+            "before starting a new run lifecycle."
+        )
 
 
 class SessionCleanupRegistry:
@@ -36,6 +109,21 @@ class SessionCleanupRegistry:
 
     def pending(self) -> list[SessionCloseReport]:
         return [report for key, report in self._reports.items() if key in self._sessions]
+
+    @property
+    def has_pending(self) -> bool:
+        return bool(self._sessions)
+
+    def summary(
+        self,
+        reports: list[SessionCloseReport] | tuple[SessionCloseReport, ...] | None = None,
+        *,
+        error: str | None = None,
+    ) -> SessionCleanupSummary:
+        return SessionCleanupSummary(
+            tuple(self.pending() if reports is None else reports),
+            error=error,
+        )
 
     async def retry(self, session_id: str) -> SessionCloseReport:
         session = self._sessions.get(str(session_id))

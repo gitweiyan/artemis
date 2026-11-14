@@ -63,6 +63,11 @@ from artemis.runtime.cancel_requests import (
     request_cancel,
     watch_for_cancel_request,
 )
+from artemis.runtime.session_cleanup import (
+    PendingCleanupError,
+    SessionCleanupRegistry,
+    SessionCleanupSummary,
+)
 
 __all__ = [
     "ADB_ENDPOINT_ID_ENV",
@@ -90,12 +95,15 @@ __all__ = [
     "is_cancel_requested",
     "is_port_in_use",
     "pid_is_alive",
+    "PendingCleanupError",
     "ProcessSupervisor",
     "process_supervisor",
     "read_server_info",
     "request_cancel",
     "sanitize_device_state",
     "screen_awake_service",
+    "SessionCleanupRegistry",
+    "SessionCleanupSummary",
     "shutdown_awake_service",
     "start_awake_service",
     "stop_server",

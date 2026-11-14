@@ -67,7 +67,11 @@ from artemis.graph.graph import get_graph
 from artemis.graph.state import State
 from artemis.core.identity import resolve_canonical_device_id
 from artemis.runtime import DeviceExecutionLock
-from artemis.runtime.session_cleanup import SessionCleanupRegistry
+from artemis.runtime.session_cleanup import (
+    PendingCleanupError,
+    SessionCleanupRegistry,
+    SessionCleanupSummary,
+)
 from artemis.runtime.trace_export import (
     export_step_media,
     write_run_status,
@@ -120,6 +124,41 @@ class AgentBase:
     _cloud_mobile_id: str | None = None
     _cleanup_registry: SessionCleanupRegistry | None = None
 
+    def _ensure_cleanup_registry(self) -> SessionCleanupRegistry:
+        """Return the Agent-lifetime registry, creating it only once.
+
+        The registry deliberately survives ``clean()``. Replacing it on a later
+        ``init()`` would drop the only owner of a Session whose lease or adapter
+        is still held.
+        """
+
+        registry = getattr(self, "_cleanup_registry", None)
+        if registry is None:
+            registry = SessionCleanupRegistry()
+            self._cleanup_registry = registry
+        return registry
+
+    @property
+    def cleanup_registry(self) -> SessionCleanupRegistry:
+        """Stable Host cleanup registry for this Agent instance."""
+
+        return self._ensure_cleanup_registry()
+
+    def cleanup_summary(self) -> SessionCleanupSummary:
+        """Current cleanup state without running a retry."""
+
+        return self.cleanup_registry.summary()
+
+    async def retry_pending_cleanup(self) -> SessionCleanupSummary:
+        """Run one bounded Host cleanup recovery pass now."""
+
+        return await self._recover_pending_sessions()
+
+    async def manual_recover_cleanup(self, session_id: str):
+        """Explicit operator path for one MANUAL_REQUIRED Session."""
+
+        return await self.cleanup_registry.manual_recover(session_id)
+
     async def init(
         self,
         api_key: str | None = None,
@@ -127,6 +166,8 @@ class AgentBase:
         device_serial: str | None = None,
         retry_count: int = 5,
         retry_wait_seconds: int = 5,
+        *,
+        allow_pending_cleanup: bool = False,
     ):
         target_dev = device_serial or device_id
         if target_dev:
@@ -138,6 +179,7 @@ class AgentBase:
             api_key=api_key,
             retry_count=retry_count,
             retry_wait_seconds=retry_wait_seconds,
+            allow_pending_cleanup=allow_pending_cleanup,
         )
 
     async def _init_internal(
@@ -145,7 +187,24 @@ class AgentBase:
         api_key: str | None = None,
         retry_count: int = 5,
         retry_wait_seconds: int = 5,
+        *,
+        allow_pending_cleanup: bool = False,
     ):
+
+        if self._initialized:
+            logger.warning("Agent is already initialized. Skipping...")
+            return True
+
+        cleanup_summary = await self._recover_pending_sessions()
+        if cleanup_summary.pending:
+            if not allow_pending_cleanup:
+                raise PendingCleanupError(cleanup_summary)
+            logger.error(
+                "Continuing Agent initialization with %d incomplete cleanup Session(s) "
+                "because allow_pending_cleanup=True: %s",
+                len(cleanup_summary.pending),
+                [str(getattr(report, "session_id", "?")) for report in cleanup_summary.pending],
+            )
 
         # ADB is the Android transport. An explicitly configured iOS rig is reached over
         # UVC + a serial HID board, so it must not require the adb binary to exist.
@@ -156,10 +215,7 @@ class AgentBase:
         ):
             raise ExecutableNotFoundError("adb")
 
-        if self._initialized:
-            logger.warning("Agent is already initialized. Skipping...")
-            return True
-        self._cleanup_registry = SessionCleanupRegistry()
+        self._ensure_cleanup_registry()
 
         # Get first available device ID
         if os.environ.get("ARTEMIS_CLOUD_MODE") == "1":
@@ -825,17 +881,19 @@ class AgentBase:
                     except asyncio.CancelledError:
                         pass
 
-    async def _recover_pending_sessions(self) -> None:
-        """Run the Host-owned bounded cleanup retry and report manual residue."""
+    async def _recover_pending_sessions(self) -> SessionCleanupSummary:
+        """Run the Host-owned bounded cleanup retry and return its full result."""
 
         registry = getattr(self, "_cleanup_registry", None)
         if registry is None:
-            return
+            return SessionCleanupSummary()
         try:
             reports = await registry.retry_pending(max_attempts=1, timeout_s=5.0)
-        except Exception as exc:  # cleanup recovery must not mask task outcome
+        except Exception as exc:  # cleanup recovery must not mask the caller's outcome
             logger.error(f"Host cleanup recovery failed: {exc}")
-            return
+            pending = getattr(registry, "pending", None)
+            reports = pending() if callable(pending) else ()
+            return SessionCleanupSummary(tuple(reports), error=str(exc))
         for report in reports:
             state = getattr(getattr(report, "cleanup_state", None), "value", None)
             if getattr(report, "cleanup_complete", False):
@@ -845,6 +903,7 @@ class AgentBase:
                     f"Host cleanup MANUAL_REQUIRED for session {report.session_id}:"
                     f" state={state} retained={list(getattr(report, 'retained', ()))}"
                 )
+        return SessionCleanupSummary(tuple(reports))
 
     def stop_current_task(self):
         """Requests cancellation of the currently running automation task."""

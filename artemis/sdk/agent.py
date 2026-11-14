@@ -43,6 +43,7 @@ from artemis.data_engine.engine import DataEngine
 from artemis.graph.state import State
 from artemis.runtime import run_capabilities, run_identity, trace_store
 from artemis.runtime.cancel_requests import watch_for_cancel_request
+from artemis.runtime.session_cleanup import SessionCleanupRegistry, SessionCleanupSummary
 from artemis.sdk.run_outcome import attach_test_summary, resolve_trace_suffix
 from artemis.sdk.types.agent import AgentConfig
 from artemis.utils.startup_progress import publish_startup_progress
@@ -127,6 +128,9 @@ class Agent(AgentBase):
         self._tmp_traces_dir = Path(settings.TRACES_PATH)
         self._initialized = False
         self._task_lock = asyncio.Lock()
+        # Host-owned and deliberately stable across clean() -> init(): a Session
+        # whose lease survived cleanup must keep the Agent object that can retry it.
+        self._cleanup_registry = SessionCleanupRegistry()
 
     async def _prewarm_llm_connections(self, api_key: str | None = None):
         """Pre-warms the HTTP2/gRPC connection pools for both Native GenAI and LangChain clients in the background."""
@@ -201,15 +205,23 @@ class Agent(AgentBase):
         except Exception as exc:
             logger.debug(f"[{task_name}] Cancel watcher stopped: {exc}")
 
-    async def clean(self, force: bool = False):
+    async def clean(self, force: bool = False) -> SessionCleanupSummary:
         if not self._initialized and not force:
-            return
+            return self.cleanup_summary()
 
-        await self._recover_pending_sessions()
+        summary = await self._recover_pending_sessions()
         if self._ui_adb_client is not None:
             await asyncio.to_thread(self._ui_adb_client.disconnect)
         self._initialized = False
-        logger.info("✅ Artemis agent stopped.")
+        if summary.is_clean:
+            logger.info("✅ Artemis agent stopped.")
+        else:
+            logger.error(
+                "Artemis agent stopped with incomplete Session cleanup: "
+                f"pending={len(summary.pending)} error={summary.error}. "
+                "A new init() is refused until cleanup or explicit residue acceptance."
+            )
+        return summary
 
     async def _ensure_device_unlocked(self) -> None:
         """Reject secure keyguard instead of allowing an agent to guess credentials."""
