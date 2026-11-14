@@ -5,12 +5,14 @@
 - **Baseline branch:** integration/10101205-all-fixes
 - **Architecture:** DEVICE_ACCESS_ARCHITECTURE.md
 - **macOS decision:** ADR-012-macos-desktop-vertical-slice.md
+- **Remote channel decision:** ADR-014-remote-device-channel.md (Proposed)
+- **UI hierarchy decision:** ADR-015-structured-ui-hierarchy.md (Proposed)
 
 ## 1. Decision
 
 Do not restart the completed broad L1-L5 migration. The current DeviceSession, Capability Registry, Profile Registry, ActionReceipt and cleanup contracts are a usable base.
 
-Do not start a production macOS Adapter directly against the current flat UIElement contract or assume a same-process Agent. Complete the three focused prerequisites below, then implement the macOS vertical slice. Work can be parallelized, but the public contracts must land before production adapters depend on them.
+Do not start a production macOS Adapter directly against the current flat UIElement contract or assume a same-process Agent. ADR-014 (Remote Device Channel) and ADR-015 (Structured UI Hierarchy) must be accepted before the corresponding public contract work; ADR-012 must be accepted before the production macOS Profile. Complete the focused prerequisites below, then implement the macOS vertical slice. Work can be parallelized, but the public contracts must land before production adapters depend on them.
 
 ## 2. Work packages
 
@@ -30,9 +32,11 @@ Do not start a production macOS Adapter directly against the current flat UIElem
 
 **Why:** Current UIElement contains only text, bounds and resource ID. It cannot preserve the AX/UI hierarchy shape needed by a remote Agent.
 
+**Contract:** ADR-015-structured-ui-hierarchy.md (Proposed).
+
 **Changes**
 - Add immutable UIHierarchySnapshot and UINode DTOs in a platform-neutral L3/core package.
-- Add an optional UIHierarchySource protocol / ObservationPort method; do not make all devices implement it.
+- Add an optional UIHierarchySource protocol implemented by the same ObservationPort object; keep the existing ObservationPort methods unchanged and do not make all devices implement it.
 - Carry snapshot/frame/source/surface/window identity, parent-child links, role, label, redacted value, geometry, state flags and allow-listed actions/attributes.
 - Keep the existing UIElement and frozen R4 public fields unchanged; provide a compatibility projection where old consumers need it.
 - Normalize Android XML and macOS AX into the same DTO. Preserve raw source payload only as a bounded diagnostic artifact when policy permits.
@@ -53,6 +57,8 @@ Do not start a production macOS Adapter directly against the current flat UIElem
 ### DA-2 — Device Channel contract (P0 for remote Agent deployment)
 
 **Why:** Current ObservationPort and ActionDispatchPort are in-process contracts. They do not, by themselves, let a separately deployed Agent Backend operate a target Runtime.
+
+**Contract:** ADR-014-remote-device-channel.md (Proposed).
 
 **Changes**
 - Define versioned request/response envelopes for registration, capability update, observe, action dispatch, receipts, cancellation, heartbeat and cleanup.

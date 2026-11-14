@@ -34,7 +34,10 @@
 | ADR-009 | [ESP32 Host-Firmware Protocol、版本协商、Capability Handshake、ACK 语义](ADR-009-firmware-protocol-handshake.md) | Phase 4.2 | **Accepted**（2026-11-10） |
 | ADR-010 | [Platform Extension、语义动作映射、Prompt Guidance、App Lifecycle、Locator 插件](ADR-010-platform-extensions-semantic-actions.md) | Phase 4.3 | **Accepted**（2026-11-10） |
 | ADR-011 | [UVC/Serial 等共享 Host Resource Lease、并发与回收策略](ADR-011-host-resource-lease.md) | Phase 1 PR-3；Phase 2 | **Accepted**（2026-11-09） |
-| ADR-012 | [macOS Desktop Vertical Slice and P9-B Activation](ADR-012-macos-desktop-vertical-slice.md) | Phase 7 实现；P9-B | **Proposed**（2026-11-10） |
+| ADR-012 | [macOS Device Runtime Vertical Slice](ADR-012-macos-desktop-vertical-slice.md) | Phase 7 实现；P9-B | **Proposed**（2026-11-14 revised） |
+| ADR-013 | [Runtime Boundary, Observation Authority, and Cleanup Retry](ADR-013-runtime-boundary-observation-cleanup.md) | R3.6–R3.7；Session cleanup | **Accepted**（2026-11-13） |
+| ADR-014 | [Remote Device Channel](ADR-014-remote-device-channel.md) | PR-DA-2；PR-MAC-4；remote Agent deployment | **Proposed**（2026-11-14） |
+| ADR-015 | [Structured UI Hierarchy Contract](ADR-015-structured-ui-hierarchy.md) | PR-DA-1；PR-MAC-2；AX normalization | **Proposed**（2026-11-14） |
 
 ## 推荐决策顺序
 
@@ -45,5 +48,7 @@
 5. ADR-007 在统一安全入口前完成，但不得把慢速 Agent Safety 强加给 Reflex 高频循环。
 6. ADR-009/010 在 Phase 4 对应固件/平台扩展改造前完成。
 7. ADR-011 在 UVC/Serial 多进程并发接入前完成。
+8. ADR-014 在 Remote Device Channel 与 Remote Proxy 实现前完成；ADR-015 在 UIHierarchySnapshot/UINode 公共 DTO 与 AX 规范化前完成。
+9. ADR-012 的 macOS 生产 Profile 仍须先由 owner 接受；ADR-014/015 的 Proposed 状态不能替代验收。
 
 `Planned` 表示尚未创建记录；创建后先进入 Proposed，评审批准后才能改为 Accepted。

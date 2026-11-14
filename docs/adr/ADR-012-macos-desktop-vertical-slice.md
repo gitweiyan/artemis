@@ -4,7 +4,7 @@
 - **Date:** 2026-11-14
 - **Owners:** ARTEMIS architecture maintainers
 - **Blocks:** Phase 7 production implementation; P9-B (retirement of Mobile-specific BaseDeviceDriver APIs)
-- **Related:** ARCHITECTURE_CONTRACT.md, DEVICE_ACCESS_ARCHITECTURE.md, DEVICE_ACCESS_MIGRATION_PLAN.md, MACOS_PROFILE_DESIGN.md, ADR-003/004/005/010, tests/fixtures/macos
+- **Related:** ARCHITECTURE_CONTRACT.md, DEVICE_ACCESS_ARCHITECTURE.md, DEVICE_ACCESS_MIGRATION_PLAN.md, MACOS_PROFILE_DESIGN.md, ADR-003/004/005/010/014/015, tests/fixtures/macos
 
 > This ADR is a proposed implementation decision. It does not authorize P9-B or claim that a production macOS adapter, remote Device Channel, or real-Mac evidence already exists.
 
