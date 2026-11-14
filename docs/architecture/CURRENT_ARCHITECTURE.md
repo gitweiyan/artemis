@@ -144,8 +144,11 @@ drop the only owner of a Session whose UVC/Serial handle or ResourceLease is
 still held.
 
 `AgentBase._recover_pending_sessions()` runs one bounded `retry_pending()` pass
-after each task and during `clean()`; unrecovered sessions are marked
-`MANUAL_REQUIRED`. `clean()` returns a `SessionCleanupSummary` (`reports`,
+during `clean()` and before a new task. `_assert_new_run_allowed()` refuses
+`run_task()` while any prior Session remains pending; it is checked both before
+building the new Context and again after waiting for a queued task. Unrecovered
+sessions are marked `MANUAL_REQUIRED`. `clean()` returns a
+`SessionCleanupSummary` (`reports`,
 `pending`, `manual_required`, `retryable`, `error`, `is_clean`) instead of only
 logging that the Agent stopped. `init()` runs the same recovery pass and raises
 `PendingCleanupError` when any Session remains pending. The only override is the
@@ -234,8 +237,8 @@ CREATED / DISPATCHED -> ADAPTER_ACKNOWLEDGED -> OBSERVED_EFFECT
 | ActionReceipt source | Complete | only `ActionDispatchResult`; helper/legacy no ACK |
 | LangChain DTO isolation | Complete | `actions/results.py` has no LangChain import; interface adapter |
 | Session cleanup state/report/retry | Complete | `CleanupState`, `SessionCloseReport`, retry/manual tests |
-| Host cleanup recovery | Complete | bounded `retry_pending` after task/clean, `manual_recover`, manual-required result |
-| Host CleanupRegistry | Complete | stable Agent-lifetime registry; Context registration; clean/init refusal test |
+| Host cleanup recovery | Complete | bounded `retry_pending` in clean/init/next-task guard, `manual_recover`, manual-required result |
+| Host CleanupRegistry | Complete | stable Agent-lifetime registry; Context registration; clean/init refusal, consecutive-task lease conflict, cancel-retention tests |
 | Lease failure retention | Complete | `safe_unlink=False` and retry tests |
 | UVC inventory/config | Complete for code; real multi-card unavailable | schema/config/CLI/factory tests |
 | Device fault classification | Complete | processing/capture/transport tests |

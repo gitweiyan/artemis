@@ -73,10 +73,16 @@ Decision:
   reports, rather than reporting a clean stop while residue remains;
 - `init(..., allow_pending_cleanup=True)` is the explicit risk-acceptance
   override and leaves the old Session in the registry;
+- `run_task()` also calls `_assert_new_run_allowed()` before building the next
+  Context and again after waiting for a queued task; a Task cannot start while a
+  previous Session is pending;
 - operator recovery is exposed as `manual_recover_cleanup(session_id)` and
   `retry_pending_cleanup()`.
 
 Evidence: `tests/unit/sdk/test_agent_cleanup_recovery.py` covers the real
 `DeviceSession` + `LeaseSet` + `safe_unlink=False` lifecycle through
 `clean()`, refused `init()`, manual recovery, resource reacquisition, and a
-successful `init()` on the same Agent/registry.
+successful `init()` on the same Agent/registry. Additional tests cover a
+consecutive second task being blocked by the old Lease, `run_task()` refusal
+while cleanup is pending, and cancellation of Context exit/Agent clean retaining
+the registry for later recovery.

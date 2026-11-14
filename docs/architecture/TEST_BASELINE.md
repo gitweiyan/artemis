@@ -10,7 +10,7 @@
 
 | 门禁 | 结果 |
 |---|---|
-| `uv run pytest tests/unit -q` | **0 failed, 3943 passed, 9 skipped**, 88 warnings, 148.93s |
+| `uv run pytest tests/unit -q` | **0 failed, 3947 passed, 9 skipped**, 88 warnings, 148.83s |
 | `uv run ruff check` | All checks passed |
 | `uv run ruff format --check .` | **27 files would be reformatted**（既有文件；非新增；本轮改动文件已格式检查通过） |
 | `quality_ratchet` | broad_exception_handlers=773, silent=0, type_ignore_comments=18（当前基线 774/18；1 below） |
