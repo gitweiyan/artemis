@@ -159,3 +159,49 @@ async def test_agent_clean_to_init_keeps_the_registry_and_refuses_stale_resource
     assert agent._initialized is True
     assert agent._cleanup_registry is registry
     assert agent.cleanup_registry.summary().is_clean
+
+
+@pytest.mark.asyncio
+async def test_agent_clean_cancellation_does_not_drop_its_registry():
+    """Cancelling Host shutdown leaves the owner on the Agent for a later retry."""
+
+    class Registry:
+        def __init__(self):
+            self.calls = 0
+
+        async def retry_pending(self, **_kwargs):
+            self.calls += 1
+            raise asyncio.CancelledError()
+
+    from artemis.sdk.agent import Agent
+
+    registry = Registry()
+    agent = object.__new__(Agent)
+    agent._initialized = True
+    agent._ui_adb_client = None
+    agent._cleanup_registry = registry
+
+    with pytest.raises(asyncio.CancelledError):
+        await agent.clean()
+
+    assert registry.calls == 1
+    assert agent._cleanup_registry is registry
+    assert agent._initialized is True
+    assert agent.cleanup_registry is registry
+
+
+@pytest.mark.asyncio
+async def test_new_task_is_refused_while_previous_cleanup_is_pending():
+    report = SimpleNamespace(
+        cleanup_complete=False,
+        cleanup_state=SimpleNamespace(value="manual_required"),
+        session_id="previous-task-session",
+        retained=("uvc:host:one/capture",),
+    )
+    registry = SimpleNamespace(retry_pending=AsyncMock(return_value=[report]))
+    agent = object.__new__(AgentBase)
+    agent._initialized = True
+    agent._cleanup_registry = registry
+
+    with pytest.raises(PendingCleanupError):
+        await agent._run_task(SimpleNamespace())

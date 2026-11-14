@@ -193,3 +193,89 @@ async def test_manual_recover_is_the_explicit_manual_required_path():
 
     assert report.cleanup_complete is True
     assert registry.pending() == []
+
+
+@pytest.mark.asyncio
+async def test_cancelled_context_exit_retains_the_session_in_the_registry():
+    """A cancelled Host shutdown must register before it releases the active reference."""
+
+    import asyncio
+    from types import SimpleNamespace
+
+    from artemis.context import ArtemisContext, DeviceContext
+
+    class Session:
+        runtime_id = "runtime-cancelled"
+        session_id = "cancelled"
+        last_close_report = SimpleNamespace(
+            cleanup_complete=False,
+            cleanup_state=SimpleNamespace(value="retryable"),
+            retained=("uvc:host:one/capture",),
+            session_id="runtime-cancelled",
+        )
+
+        async def close(self):
+            raise asyncio.CancelledError()
+
+    session = Session()
+    registry = SessionCleanupRegistry()
+    context = ArtemisContext(
+        device=DeviceContext(device_id="dummy"),
+        device_session=session,
+        cleanup_registry=registry,
+    )
+
+    with pytest.raises(asyncio.CancelledError):
+        await context.__aexit__(None, None, None)
+
+    assert context.device_session is None
+    assert registry.pending() == [session.last_close_report]
+
+
+@pytest.mark.asyncio
+async def test_consecutive_tasks_cannot_reuse_a_lease_before_old_cleanup(tmp_path, monkeypatch):
+    """Task 2 must see the old owner's lease until Task 1 cleanup is recovered."""
+
+    from artemis.context import ArtemisContext, DeviceContext
+    from artemis.core.capabilities import CapabilitySet
+    from artemis.devices.geometry import ScreenGeometry
+    from artemis.devices.session import DeviceSession
+    from artemis.runtime import lease_primitives
+    from artemis.runtime.resource_lease import LeaseSet, ResourceBusyError
+
+    class Sink:
+        capabilities = CapabilitySet(supports_absolute_tap=True)
+
+        def close(self):
+            return None
+
+    task1_leases = LeaseSet(host_id="host", session_id="task-1", lease_dir=tmp_path)
+    task1_leases.acquire(["uvc:host:one/capture"])
+    task1 = DeviceSession(
+        [],
+        [Sink()],
+        ScreenGeometry((10, 20), (10, 20)),
+        leases=task1_leases,
+    )
+    registry = SessionCleanupRegistry()
+    context = ArtemisContext(
+        device=DeviceContext(device_id="dummy"),
+        device_session=task1,
+        cleanup_registry=registry,
+    )
+    original = lease_primitives.safe_unlink
+    monkeypatch.setattr(lease_primitives, "safe_unlink", lambda _path: False)
+
+    await context.__aexit__(None, None, None)
+
+    assert registry.pending()
+    task2_leases = LeaseSet(host_id="host", session_id="task-2", lease_dir=tmp_path)
+    with pytest.raises(ResourceBusyError):
+        task2_leases.acquire(["uvc:host:one/capture"], blocking=False)
+
+    monkeypatch.setattr(lease_primitives, "safe_unlink", original)
+    reports = await registry.retry_pending(max_attempts=1)
+    assert reports[-1].cleanup_complete is True
+
+    task2_leases.acquire(["uvc:host:one/capture"], blocking=False)
+    task2_leases.release()

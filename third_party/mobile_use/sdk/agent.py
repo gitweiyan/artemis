@@ -477,6 +477,10 @@ class AgentBase:
         if not self._initialized:
             raise AgentNotInitializedError()
 
+        # A new task is a new run lifecycle. Do not start it while the previous
+        # task's Session still owns a lease/adapter that cleanup could not release.
+        await self._assert_new_run_allowed()
+
         if request.profile:
             agent_profile = self._config.agent_profiles.get(request.profile)
             if agent_profile is None:
@@ -519,7 +523,7 @@ class AgentBase:
             ui_adb_client=self._ui_adb_client,
             llm_config=agent_profile.llm_config,
             agent_config=self._config,
-            cleanup_registry=self._cleanup_registry,
+            cleanup_registry=self._ensure_cleanup_registry(),
         )
 
         output_config = None
@@ -867,6 +871,10 @@ class AgentBase:
                 except asyncio.CancelledError:
                     pass
 
+            # Re-check after waiting for a previous task: its Context may have
+            # registered an incomplete Session while this task was queued.
+            await self._assert_new_run_allowed()
+
             cancel_watcher: asyncio.Task | None = None
             try:
                 self._current_task = asyncio.create_task(_execute_task_logic())
@@ -880,6 +888,14 @@ class AgentBase:
                         await cancel_watcher
                     except asyncio.CancelledError:
                         pass
+
+    async def _assert_new_run_allowed(self) -> SessionCleanupSummary:
+        """Recover first; refuse a new task if any prior Session remains owned."""
+
+        summary = await self._recover_pending_sessions()
+        if summary.pending:
+            raise PendingCleanupError(summary)
+        return summary
 
     async def _recover_pending_sessions(self) -> SessionCleanupSummary:
         """Run the Host-owned bounded cleanup retry and return its full result."""
