@@ -46,7 +46,10 @@ L5 Target / Host Environment
 
 1. If no `ctx.observation_port`:
    - `DeviceSession` present → `SessionObservationPort(ctx)`;
-   - no Session → explicit `ControllerObservationPort(ctx, controller)`.
+   - no Session → construct the explicit Controller, then re-check:
+     - if Controller construction created a `DeviceSession` → `SessionObservationPort(ctx)`;
+     - otherwise → `ControllerObservationPort(ctx, controller)`.
+     The Controller remains alive either way; only the observation authority changes.
 2. Build `ActionService(ctx, McpActionPort(McpActionTransport(ctx)), observation_port=...)`.
 3. Use `McpActionExecutor` only as the explicit helper port.
 4. Register `action_service.close` in the Session cleanup barrier when a Session exists.

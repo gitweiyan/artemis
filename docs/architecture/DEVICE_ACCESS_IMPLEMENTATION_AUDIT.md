@@ -17,11 +17,13 @@ The Android/iOS runtime is substantially implemented and the R4 public contract 
 The new device-access documents and revised ADR-012 are present after the branch update, but
 macOS and the Remote Device Channel are still **design-only**.
 
-The audit found four implementation gaps that must be resolved before DA-1/DA-2 code:
+The audit found four implementation gaps. The L1 bootstrap gap was fixed immediately
+after the audit (commit `1c346ce`); the other three still gate DA-1/DA-2:
 
-1. The normal L1 bootstrap can select `ControllerObservationPort` even though constructing
-   that controller creates a `DeviceSession` as a side effect. The Session is then not used
-   as the authoritative observation path.
+1. ~~The normal L1 bootstrap could select `ControllerObservationPort` even though
+   constructing that controller creates a `DeviceSession` as a side effect.~~
+   **Resolved:** `attach_action_service` now re-checks `ctx.device_session` after
+   controller construction; the regression tests cover both outcomes.
 2. `UIHierarchySnapshot`/`UINode` do not exist, and the current `ActionCommand` has no
    `snapshot_id`/`node_id`/`deadline` fields. An AX-tree node cannot be dispatched through
    the existing action contract.
@@ -68,32 +70,26 @@ Evidence:
 - `artemis/drivers/factory.py::create_driver/build_android_profile/build_ios_profile`
 - `artemis/devices/registry.py::builtin_registry`
 
-**Important finding — Session authority is bypassed in the normal no-Session bootstrap.**
+**Finding (resolved after this audit) — Session authority bypassed in the normal
+no-Session bootstrap.**
 
-`attach_action_service` checks `ctx.device_session` before constructing the controller:
+The original `attach_action_service` checked `ctx.device_session` before constructing the
+controller. `UnifiedMobileController(ctx)` calls `get_driver()`, whose profile builder
+assigns `ctx.device_session`; because the branch had already passed the `None` check, it
+could still select `ControllerObservationPort`.
+
+The fix re-checks after controller construction:
 
 ```python
-if ctx.observation_port is None:
-    if ctx.device_session is not None:
-        ctx.observation_port = SessionObservationPort(ctx)
-    else:
-        ctx.controller = UnifiedMobileController(ctx)  # get_driver() creates ctx.device_session
-        ctx.observation_port = ControllerObservationPort(ctx, ctx.controller)
+ctx.controller = UnifiedMobileController(ctx)
+if ctx.device_session is not None:
+    ctx.observation_port = SessionObservationPort(ctx)
+else:
+    ctx.observation_port = ControllerObservationPort(ctx, ctx.controller)
 ```
 
-Constructing `UnifiedMobileController` calls `get_driver()`, whose profile builder assigns
-`ctx.device_session`. But the branch has already passed the `device_session is None` check,
-so the resulting port is `ControllerObservationPort`, not `SessionObservationPort`.
-
-A focused in-process reproduction confirmed this ordering: after the fake controller set
-`ctx.device_session`, `attach_action_service` still produced `ControllerObservationPort`.
-
-Impact:
-
-- Graph/Flash observation in the normal composition may use the legacy controller path,
-  even though a `DeviceSession` exists.
-- The Session receives cleanup ownership, but is not necessarily the observation authority.
-- A Remote ObservationPort must not be injected through this ambiguous branch.
+The Controller remains alive; only the observation authority changes. Regression tests
+cover both a controller that creates a Session and one that does not.
 
 ### 2.2 Android observation
 
@@ -270,7 +266,7 @@ The complete list of `BaseDeviceDriver` imports includes the tool modules and
 
 | Area | Status | Evidence / boundary |
 |---|---|---|
-| L1 Agent composition | Implemented | `AgentBase` + `ArtemisContext` |
+| L1 Agent composition | Implemented; observation bootstrap fixed | `AgentBase` + `ArtemisContext`; `test_action_bootstrap` |
 | Android observation | Real device path | Helper/UI2 + ADB fallback; flat hierarchy |
 | Android action | Real device path through legacy facade | `AdbActuator -> UnifiedMobileController -> driver -> Session sink` |
 | iOS observation | Real device path | UVC + `UvcSource` |
@@ -374,13 +370,14 @@ must be added only when their records actually exist.
 
 ### Blocking decisions before these files are written
 
-1. ADR-014 must choose the transport and auth model (WebSocket TLS is a candidate; not yet a
-   decision).
-2. ADR-014 must define how remote `ActionReceipt` is produced, how cancellation crosses the
-   channel, and what happens to a Session when the channel dies.
-3. ADR-015 must define the ObservationPort hierarchy method and `NodeRef` stale semantics.
-4. The remote proxy must not silently replace the normal L1 `ControllerObservationPort`
-   branch; the bootstrap ordering issue in §2.1 must be fixed first.
+1. ADR-014 now proposes the transport/auth model, but remains **Proposed**; approval is
+   required before PR-DA-2.
+2. ADR-014 defines receipt/cancellation/channel-loss semantics at the design level; the
+   concrete message models remain PR-DA-2 work.
+3. ADR-015 now defines the optional hierarchy protocol and `NodeRef` stale semantics, but
+   remains **Proposed**.
+4. The L1 bootstrap ordering issue in §2.1 was fixed in `1c346ce`; keep the regression test
+   while adding remote injection.
 
 ## 7. macOS technical spike — actual environment results
 
@@ -487,8 +484,9 @@ Before implementation:
 
 1. Accept or revise ADR-012 (currently Proposed).
 2. Create and accept ADR-014 and ADR-015.
-3. Fix the L1 observation bootstrap ordering so a Session created during controller
-   construction is re-evaluated as the authoritative observation source.
+3. ~~Fix the L1 observation bootstrap ordering so a Session created during controller
+   construction is re-evaluated as the authoritative observation source.~~
+   **Resolved** in `1c346ce`; keep the regression test.
 4. Decide whether the first macOS slice is local-only or must include M11 remote E2E; if
    local-only, do not gate MAC-1/2/3 and the local Finder smoke on DA-2.
 5. Add native AX dependency (`ApplicationServices`) or explicitly scope the first slice to a
