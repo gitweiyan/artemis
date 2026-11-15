@@ -27,7 +27,14 @@ def attach_action_service(ctx: Any) -> None:
                 from artemis.controllers.unified_controller import UnifiedMobileController
 
                 ctx.controller = UnifiedMobileController(ctx)
-            ctx.observation_port = ControllerObservationPort(ctx, ctx.controller)
+            # Controller construction is allowed to call get_driver(), whose
+            # profile builder creates ctx.device_session. Re-check after that
+            # side effect: a real Session is authoritative even when it did not
+            # exist when this branch was entered.
+            if getattr(ctx, "device_session", None) is not None:
+                ctx.observation_port = SessionObservationPort(ctx)
+            else:
+                ctx.observation_port = ControllerObservationPort(ctx, ctx.controller)
 
     if getattr(ctx, "action_service", None) is not None:
         if getattr(ctx, "device_session", None) is not None:
