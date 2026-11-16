@@ -60,6 +60,24 @@ def test_connect_preflights_homes_and_starts_at_the_top_left():
     assert session.connected is True
 
 
+def test_non_ios_pointer_session_does_not_press_ios_home():
+    control = FakeControl()
+    session = PointerSession(
+        control,
+        frame_size=(449, 974),
+        gain=(2.0, 2.0),
+        home_settle_s=0.0,
+        home_screen=False,
+    )
+
+    session.connect()
+
+    assert control.preflights == 1
+    assert control.ios_homes == 0, "macOS/non-iOS targets must not receive Cmd+H"
+    assert control.homes == 1
+    assert session.connected is True
+
+
 def test_move_updates_state_using_the_calibrated_gain():
     session, control = _session()
     session.connect()

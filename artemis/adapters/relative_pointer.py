@@ -88,6 +88,7 @@ class PointerSession:
         frame_size: tuple[int, int] = (449, 974),
         gain: tuple[float, float] = (1.4, 1.4),
         home_settle_s: float = 0.8,
+        home_screen: bool = True,
     ):
         if gain[0] <= 0 or gain[1] <= 0:
             raise ValueError("gain must be positive")
@@ -99,6 +100,10 @@ class PointerSession:
         self._y = 0.0
         self.connected = False
         self.home_settle_s = max(0.0, float(home_settle_s))
+        #: iOS Home (Cmd+H) is part of the iOS pointer ritual, not a generic
+        #: absolute-pointer requirement. A non-iOS HID target can already be on
+        #: the screen it wants to control and must not have its app hidden.
+        self.home_screen = bool(home_screen)
 
     @property
     def position(self) -> tuple[float, float]:
@@ -106,6 +111,8 @@ class PointerSession:
 
     def ensure_home_screen(self) -> None:
         """Return to the iOS Home screen without touching the pointer state."""
+        if not self.home_screen:
+            return
         if hasattr(self.control, "ios_home"):
             self.control.ios_home()
             if self.home_settle_s > 0:

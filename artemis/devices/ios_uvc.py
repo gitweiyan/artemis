@@ -61,6 +61,7 @@ def build_ios_uvc_session(
     descriptor: DeviceDescriptor | None = None,
     leases: LeaseSet | None = None,
     session_id: str | None = None,
+    home_screen: bool = True,
 ) -> DeviceSession:
     # One URL for both locators: the pointer detector chain and the perception target
     # locator. `off`/`none`/`0` disables the service everywhere.
@@ -71,6 +72,7 @@ def build_ios_uvc_session(
         control,
         frame_size=frame_size,
         gain=pointer_gain,
+        home_screen=home_screen,
     )
     target_locator = None
     if detector is None:
