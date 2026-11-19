@@ -93,6 +93,11 @@ format: ## Format code
 	@uv run ruff format
 	@uv run ruff check --fix
 
+grounding:
+	@echo "🔍 Building the grounding evaluation dataset..."
+	@uv run python tools/grounding_dataset.py build
+	@uv run python tools/grounding_dataset.py report
+
 typecheck: ## Run type checking
 	@echo "🔍 Running type checks..."
 	@uv run python scripts/pyright_ratchet.py

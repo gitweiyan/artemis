@@ -174,6 +174,16 @@ async def execute_task(
         app_path=app_path,
     )
 
+    # Every finished run feeds the grounding evaluation dataset (best effort): the point
+    # the model stated, the point the locator answered, and where the click really went.
+    # Evaluation bookkeeping must never be able to fail a task.
+    try:
+        from artemis.grounding.capture import record_latest_run
+
+        record_latest_run(session_id=effective_sid)
+    except Exception as exc:  # noqa: BLE001 - bookkeeping is never fatal
+        logger.debug(f"Grounding dataset capture skipped: {exc}")
+
 
 def run_command(
     goal: GoalArgument,

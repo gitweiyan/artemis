@@ -121,3 +121,7 @@ Thumbs.db
 
 # Local agent memory (workbuddy) - scratch, never part of the code
 .workbuddy-ai/
+
+# Grounding evaluation dataset (local evidence, screenshots are large)
+# The samples and score card are reproducible: `make grounding`.
+data/grounding/
