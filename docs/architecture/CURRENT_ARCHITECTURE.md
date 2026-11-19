@@ -232,6 +232,45 @@ CREATED / DISPATCHED -> ADAPTER_ACKNOWLEDGED -> OBSERVED_EFFECT
 - `RunOutcome.goal_verified` is written only by the final Checker path.
 - `ActionEvidence.goal_verified` remains false for action records.
 
+### 2.8 UVC + HID topology: one rig, one driver, one profile (2026-11-19)
+
+A capture card and a HID board are a rig, not a platform. The platform is what sits
+behind the rig, and it enters only as declared policy.
+
+```text
+DeviceProfile uvc_hid  scope={ios, macos}
+        |
+        +-- request.platform == ios   -> build_ios_profile   -> IOS_POLICY
+        +-- request.platform == macos -> build_macos_profile -> MACOS_POLICY
+                                                |
+                                     _build_uvc_hid_profile (shared assembly)
+                                                |
+                                   UvcHidDriver  (the rig's whole surface)
+                                                |
+                             IOSUvcHidDriver = UvcHidDriver + Spotlight launch
+```
+
+- **One driver.** Every rig capability lives in `drivers/uvc_hid.py`
+  `UvcHidDriver`: the filtered frame and its named incidents, the verified tap,
+  `validate_pointer` / `validate_pointer_by_diff`, `pointer_control()` for Reflex,
+  the connect ritual and the BACK-is-a-gesture route. `IOSUvcHidDriver`
+  (`drivers/ios/ios_uvc_hid_driver.py`) is a subclass that adds only
+  `open_app`/`launch_app` (Spotlight, because iOS has no package manager).
+- **One assembly order.** `drivers/factory.py::_build_uvc_hid_profile` owns
+  config → crop probe → composition → descriptor+fingerprint → lease → capture/control
+  → session → capability evidence → driver → context attach. `build_ios_profile` and
+  `build_macos_profile` supply only the callables that differ (config, crop probe,
+  composition check, screen-size reconciliation, policy, rig numbers, driver).
+- **One topology profile.** `uvc_hid` declares `scope={ios, macos}` and dispatches its
+  builder on `request.platform`. `ios.uvc_hid` remains a more specific alias: an iOS
+  request still selects it first (more required capabilities), which a registry test
+  pins.
+- **The connect ritual is gated by policy.** `connect()` runs the pointer's own
+  preflight/chord/anchor only when `home_screen or anchor_on_connect` is set; a
+  windowed desktop (`DESKTOP_POLICY`) asks for neither and pays nothing.
+- **Compat entries kept:** `build_ios_uvc_session` (CLI, calibrate, tests),
+  `build_ios_profile`, `build_macos_profile`, `IOSUvcHidDriver`, `ios.uvc_hid`.
+
 ## 3. Current completion status
 
 | Area | Status | Evidence |

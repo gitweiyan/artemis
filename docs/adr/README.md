@@ -38,7 +38,7 @@
 | ADR-013 | [Runtime Boundary, Observation Authority, and Cleanup Retry](ADR-013-runtime-boundary-observation-cleanup.md) | R3.6–R3.7；Session cleanup | **Accepted**（2026-11-13） |
 | ADR-014 | [Remote Device Channel](ADR-014-remote-device-channel.md) | PR-DA-2；PR-MAC-4；remote Agent deployment | **Proposed**（2026-11-14） |
 | ADR-015 | [Structured UI Hierarchy Contract](ADR-015-structured-ui-hierarchy.md) | PR-DA-1；PR-MAC-2；AX normalization | **Proposed**（2026-11-14） |
-| ADR-016 | [观测手段与控制手段的独立选择（Access Means / Access Plan）](ADR-016-observation-actuation-selection.md) | PR-1 已完成；PR-3a 已完成（policy 抽取）；PR-4a `os_arrow` 检测器；PR-3b `uvc_hid` 拓扑 Profile；PR-2 Android 多手段可见性 | **Accepted**（2026-11-16） |
+| ADR-016 | [观测手段与控制手段的独立选择（Access Means / Access Plan）](ADR-016-observation-actuation-selection.md) | PR-1 已完成；PR-3a 已完成（policy 抽取）；PR-4a `os_arrow` 检测器；PR-3b 已完成（`uvc_hid` 拓扑 Profile 服务 ios+macos，`ios.uvc_hid` 保留别名）；PR-3b-follow-up 已完成（单一 `UvcHidDriver`、单一装配骨架、单一拓扑 Profile）；PR-2 Android 多手段可见性 | **Accepted**（2026-11-16） |
 | ADR-017 | [L2 动作执行唯一入口（ActionService）与兼容层规则](ADR-017-l2-action-entry.md) | I1 修复；后续 Port/实现替换类迁移 | **Accepted**（2026-11-18） |
 | ADR-018 | [桌面目标滚动手段（wheel）与 ScrollModel](ADR-018-desktop-scroll-means.md) | uvc_hid 桌面滚动；`InteractionPolicy` | **Accepted**（2026-11-18） |
 
