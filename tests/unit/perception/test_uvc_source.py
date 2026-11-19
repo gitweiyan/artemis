@@ -174,3 +174,60 @@ def test_a_profile_locator_is_used_before_ocr_and_declares_grounding_locate():
     assert target.source == "locate-anything"
     assert target.frame_id == "frame-1"
     assert CapabilityId.GROUNDING_LOCATE in source.capability_manifest.declared_ids
+
+
+def test_a_locator_hit_is_lifted_onto_the_icon_too():
+    """The locator answers with the label's text position on a springboard.
+
+    Measured 2026-11-19 on the live rig: `rig-smoke --target 设置` reported
+    `source=locate-anything`, the tap "changed the target region", and Settings never
+    opened — the click landed on the dead label under the icon. The icon lift has to
+    cover the locator path, not only the OCR path.
+    """
+
+    from artemis.perception.base import Target
+    from artemis.perception.uvc import UvcSource
+
+    class Locator:
+        def locate(self, image, query):
+            return (0.846, 0.307)  # the label's centre
+
+    def adjuster(image, box):
+        assert box[1] < 0.307, "the lift is asked about the label box, not the frame"
+        return Target("", (0.786, 0.246, 0.893, 0.296), 1.0, "icon-above-label")
+
+    source = UvcSource(
+        FakeCapture(_png((200, 200, 200))), locator=Locator(), target_adjuster=adjuster
+    )
+    frame = SimpleNamespace(image=b"png", width=200, height=200, frame_id="f1", health="ok")
+
+    located = asyncio.run(source.locate(frame, Target("设置", (0, 0, 0, 0), 0, "ocr")))
+
+    assert located is not None
+    assert located.box == (0.786, 0.246, 0.893, 0.296), "the icon, not the label"
+    assert located.source == "icon-above-label"
+    assert located.confidence == 0.9, "the locator's answer is still the evidence"
+
+
+def test_a_locator_hit_keeps_its_point_when_no_icon_is_above_it():
+    """Inside an app the point IS the target: a failed lift must not move the click."""
+
+    from artemis.perception.base import Target
+    from artemis.perception.uvc import UvcSource
+
+    class Locator:
+        def locate(self, image, query):
+            return (0.5, 0.5)
+
+    source = UvcSource(
+        FakeCapture(_png((200, 200, 200))),
+        locator=Locator(),
+        target_adjuster=lambda image, box: None,
+    )
+    frame = SimpleNamespace(image=b"png", width=200, height=200, frame_id="f2", health="ok")
+
+    located = asyncio.run(source.locate(frame, Target("确定", (0, 0, 0, 0), 0, "ocr")))
+
+    assert located is not None
+    assert located.source == "locate-anything"
+    assert located.box == (0.495, 0.495, 0.505, 0.505)

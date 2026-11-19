@@ -169,15 +169,21 @@ class UvcSource:
                 min(1.0, x + half),
                 min(1.0, y + half),
             )
-            return replace(
-                Target(
-                    label=target.label,
-                    box=box,
-                    confidence=0.9,
-                    source="locate-anything",
-                ),
-                frame_id=frame.frame_id,
+            located = Target(
+                label=target.label,
+                box=box,
+                confidence=0.9,
+                source="locate-anything",
             )
+            if self.target_adjuster is not None:
+                # The locator answers with the *text* position, and a springboard label
+                # is not tappable: the same lift the OCR path uses must apply here too
+                # (measured 2026-11-19: the smoke reported a successful tap that opened
+                # nothing, because the click landed on the label under the icon).
+                adjusted = await asyncio.to_thread(self.target_adjuster, frame.image, box)
+                if adjusted is not None:
+                    located = replace(located, box=adjusted.box, source=adjusted.source)
+            return replace(located, frame_id=frame.frame_id)
         boxes = await self.ocr(frame)
         if boxes is None:
             return None
