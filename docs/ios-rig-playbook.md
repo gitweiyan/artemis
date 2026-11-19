@@ -31,6 +31,11 @@
 | `home` 之后位置不可预测 | 固件 `home` 2ms 连发 50 报文，被 USB 10ms 轮询丢弃 | `mouse_home()` 走**分段软件 home**；`firmware_home()` 只作诊断 |
 | 第一次点击就把前台 App 换回主屏，随后报 `pointer_static`/`pointer_missing` 或直接点空 | `PointerSession.connect()` 会按 **Cmd+H 回主屏**；它被懒触发在 tap 内部，而模型是照上一屏给的坐标 | 连接前移到**首次观测之前**（`IOSUvcHidDriver.snapshot_frame → _prepare_pointer`）；若仍在 tap 内连接，前后帧不同就报 `screen_changed`、**不点击**（`reflex/mouse.py::_connect_pointer`） |
 | 模型自己按 Cmd+Space 启动 App，`manage_app` 报 `Opened` 但停在主屏 | 启动器只看整帧变化；提示词只禁了“滑屏”，没禁“手搓 Spotlight” | 基础规则与 iOS 附录已改成排他（launch/reset 只用 `manage_app`，Spotlight 只用于 App 内搜索框）；工具描述改成讲收益。**判据本身仍待修（台账 §13 I5）** |
+| 每个点击都偏左上、误差随坐标变大 | 观测层把**裁剪帧尺寸**当成了设备屏幕尺寸，归一化坐标按帧宽换算（2026-11-19：模型给 791 → 实际 378） | `perception/observation.py::session_screen_data` 用 `DeviceSession.geometry.screen_size` 作为坐标网格；证据看 trace 的 `target_x/target_y` 是否等于模型坐标 |
+| 第一次点击就报 `screen_changed`、`attempts=0`，随后空点 | 指针连接仪式（Cmd+H）被懒触发在点击**内部**（Agent 路径不调用 `driver.connect()`，观测端口也绕过驱动） | `_build_uvc_hid_profile` 组装完 session 立刻 `prepare_pointer_once()`（policy 门控、best-effort）；`UvcHidDriver.connect()` 幂等 |
+| 每几步就被拒 `stale_frame` | 5 s 默认预算装不下「一帧 ~1 s + LLM 回合数秒」 | iOS profile 发布 `ARTEMIS_IOS_MAX_OBSERVATION_AGE_S`（默认 30 s，与 macOS 对称）；显式设置优先 |
+| `manage_app` 报 `the board cannot type 'S'` | `type` 只映射小写；大写需要 shift+小写键 | `Esp32HidControl._type_line` 对大写 ASCII 发 `keymod 2 <usage>` |
+| smoke 报 tap 成功但什么都没打开 | 定位服务指到空白处（`source=locate-anything` 且没有图标可抬），点击后的「区域变化」来自指针本身 | 先看 `locate` 报的 `source=`：**只有 `icon-above-label` 或落在真实控件上才可信**；否则以画面为准，不要相信 tap 的 ok。判据硬化待办（prose-only） |
 | 连点打偏、点到了别的控件（账号页/地址页），日志里每个点击都是 success | 定位服务冷启动超时 → 回退模型坐标；两次失败后固定 60 s 冷却，剩下的步骤整场无校验 | 运行开始后台预热（§3.3）；冷却改指数退避；未校验在动作结果与 step 记录里显式标出（`target_unverified`） |
 | 换手机 / 重新摆放后点击整体偏移，而日志里的归一化坐标看着都对 | 裁剪框 `ARTEMIS_UVC_CROP` 是这台机台的手工常量；帧与屏幕比例不一致时，每个点都被按比例缩放 | 未显式设置时从一帧**自动测量**手机矩形（`perception/frame_bounds.py` + `drivers/ios/crop.py`）；smoke 的 `frame_fit` 阶段在比例偏差 >8% 时直接红 |
 | 报 `pointer_static`，但画面上根本没有指针 | 检测器锁在静态蓝色图标/壁纸花纹上（2026-11-05：主屏 DeepSeek 图标，confidence 0.745） | 首次观测就落在运动走廊之外、之后又不动 → `pointer_missing`（“这屏没有指针”）；跟了一段才停 → `pointer_static` |
