@@ -16,7 +16,13 @@ from __future__ import annotations
 import asyncio
 import uuid
 
-from artemis.core.capabilities import CapabilitySet
+from artemis.core.capabilities import (
+    CapabilityDeclaration,
+    CapabilityId,
+    CapabilityManifest,
+    CapabilitySet,
+)
+from artemis.core.capability_registry import ProbeResult
 from artemis.core.errors import DeviceDisconnectedError
 from artemis.perception.base import Frame, UIElement
 
@@ -26,11 +32,62 @@ __all__ = ["AppAutomationSource"]
 class AppAutomationSource:
     """Frames and UI elements from a driver's ``get_screen_data``."""
 
+    #: The observation channel this source implements (ADR-016).
+    means_id = "ui.tree"
+
     def __init__(self, driver, *, name: str = "app"):
         self.driver = driver
         self.name = name
         self.capabilities = CapabilitySet(supports_ui_tree=True)
         self._last_data = None
+
+    @property
+    def observation_means(self):
+        """The backend actually serving this source, when the driver knows one.
+
+        Duck-typed on purpose: only ``backend_id`` / ``requires`` / ``provides`` are
+        read, so L3 never imports the L4 catalog that declares them (ADR-016 §6).
+        """
+
+        value = getattr(self.driver, "observation_means", None)
+        return value if getattr(value, "backend_id", None) else None
+
+    @property
+    def capability_manifest(self) -> CapabilityManifest:
+        """Name the serving backend, not the class that happens to wrap it.
+
+        ``android.helper`` and ``android.uiautomator`` serve the same channel, but a
+        capability view that says ``AppAutomationSource`` tells an operator nothing when
+        the helper dies and the run silently falls back.
+        """
+
+        backend = self.observation_means
+        adapter_id = getattr(backend, "backend_id", None) or self.means_id
+        preconditions = tuple(sorted(getattr(backend, "requires", ()) or ()))
+        return CapabilityManifest(
+            adapter_id=adapter_id,
+            adapter_version="1",
+            declarations=(
+                CapabilityDeclaration(CapabilityId.UI_TREE_READ, preconditions=preconditions),
+                CapabilityDeclaration(CapabilityId.FRAME_CAPTURE, preconditions=preconditions),
+            ),
+        )
+
+    def probe_capabilities(self) -> dict[str, ProbeResult]:
+        """Report the serving backend, but only once one is known.
+
+        Before the first observation there is nothing to report: an empty result keeps
+        the capability view at ``declared`` instead of pretending ``available``.
+        """
+
+        backend = self.observation_means
+        if backend is None:
+            return {}
+        source = backend.backend_id
+        return {
+            CapabilityId.UI_TREE_READ: ProbeResult(available=True, source=source),
+            CapabilityId.FRAME_CAPTURE: ProbeResult(available=True, source=source),
+        }
 
     async def screen_data(self):
         """Raw driver observation for the Session-backed observation port."""

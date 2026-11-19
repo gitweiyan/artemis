@@ -59,7 +59,7 @@ def test_a_black_frame_is_reported_not_guessed():
     crop, why = detect_uvc_crop(device="USB Video", size=(1920, 1080), grab=grab)
 
     assert crop is None
-    assert "no phone rectangle" in why
+    assert "no content rectangle" in why
 
 
 def test_a_capture_failure_is_reported_not_raised():

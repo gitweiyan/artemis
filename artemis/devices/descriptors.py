@@ -45,6 +45,7 @@ __all__ = [
     "host_resource_ids",
     "build_android_descriptor",
     "build_ios_descriptor",
+    "build_macos_descriptor",
     "build_mock_descriptor",
     "descriptor_from_device_context",
 ]
@@ -119,6 +120,65 @@ def build_ios_descriptor(
     PR-1 does not probe USB topology.
     """
 
+    return _build_uvc_hid_descriptor(
+        platform_family=PlatformFamily.IOS,
+        profile_id="ios.uvc_hid",
+        device_id=device_id,
+        host_id=host_id,
+        screen_size=screen_size,
+        uvc_device=uvc_device,
+        esp32_port=esp32_port,
+        alias=alias,
+        uvc_hardware_key=uvc_hardware_key,
+        uvc_identity_source=uvc_identity_source,
+        metadata=metadata,
+    )
+
+
+def build_macos_descriptor(
+    *,
+    device_id: str,
+    host_id: str,
+    screen_size: tuple[int, int] | None,
+    uvc_device: str,
+    esp32_port: str,
+    alias: str | None = None,
+    uvc_hardware_key: str | None = None,
+    uvc_identity_source: IdentitySource | None = None,
+    metadata: Mapping[str, str] | None = None,
+) -> DeviceDescriptor:
+    """One macOS target reached the same way as the iOS rig: HDMI in, HID out."""
+
+    return _build_uvc_hid_descriptor(
+        platform_family=PlatformFamily.MACOS,
+        profile_id="uvc_hid",
+        device_id=device_id,
+        host_id=host_id,
+        screen_size=screen_size,
+        uvc_device=uvc_device,
+        esp32_port=esp32_port,
+        alias=alias,
+        uvc_hardware_key=uvc_hardware_key,
+        uvc_identity_source=uvc_identity_source,
+        metadata=metadata,
+    )
+
+
+def _build_uvc_hid_descriptor(
+    *,
+    platform_family: PlatformFamily,
+    profile_id: str,
+    device_id: str,
+    host_id: str,
+    screen_size: tuple[int, int] | None,
+    uvc_device: str,
+    esp32_port: str,
+    alias: str | None = None,
+    uvc_hardware_key: str | None = None,
+    uvc_identity_source: IdentitySource | None = None,
+    metadata: Mapping[str, str] | None = None,
+) -> DeviceDescriptor:
+
     target_id = resolve_device_id(device_id, alias=alias)
     uvc_key = derive_hardware_key(uvc_hardware_key or uvc_device)
     if not uvc_key:
@@ -144,8 +204,8 @@ def build_ios_descriptor(
     )
     return DeviceDescriptor(
         device_id=target_id,
-        platform_family=PlatformFamily.IOS,
-        profile_id="ios.uvc_hid",
+        platform_family=platform_family,
+        profile_id=profile_id,
         endpoints=endpoints,
         display=_display(screen_size),
         metadata=metadata or {},

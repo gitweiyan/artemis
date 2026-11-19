@@ -71,3 +71,17 @@ def test_an_unmapped_default_does_not_become_true():
 
     assert caps.supports_app_launch is False
     assert caps.supports_ocr is False
+
+
+def test_an_absolute_pointer_channel_removes_the_precheck_requirement():
+    # ADR-016 §4.4: the precheck exists to aim a relative pointer. When the firmware can
+    # place the pointer absolutely (amove/aclick) there is nothing to aim.
+    view = CapabilityView(
+        [
+            CapabilityRecord(CapabilityId.POINTER_RELATIVE, CapabilityState.DECLARED, "manifest:a"),
+            CapabilityRecord(CapabilityId.POINTER_ABSOLUTE, CapabilityState.DECLARED, "manifest:a"),
+        ]
+    )
+
+    assert capability_set_from_view(view).requires_pointer_precheck is False
+    assert capability_set_from_view(view).supports_relative_pointer is True

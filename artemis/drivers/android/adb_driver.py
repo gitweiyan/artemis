@@ -110,6 +110,27 @@ class AndroidAdbDriver(BaseDeviceDriver):
         return (self._width, self._height)
 
     @property
+    def observation_means(self):
+        """The UI-tree backend currently serving this device (ADR-016).
+
+        Android negotiates between the Accessibility Helper and UIAutomator2 at runtime
+        (`clients/screen_client_factory.py`), so "which means" is a fact this driver has
+        and the capability view needs. ``None`` means no observation has happened yet —
+        that is an honest answer, not a reason to guess a backend.
+        """
+
+        client = self._ui_adb_client
+        if client is None:
+            return None
+        from artemis.clients.screen_client_factory import describe_backend
+        from artemis.devices.access_means import find_backend
+
+        name = describe_backend(client)
+        if not name:
+            return None
+        return find_backend(f"android.{name}")
+
+    @property
     def session(self):
         """The capability-driven view of this device (perception source + control sink).
 

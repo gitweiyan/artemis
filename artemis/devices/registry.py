@@ -7,10 +7,12 @@ import-time side effect, and duplicate IDs fail loudly.
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass, field
-from typing import Any, Callable, Iterable, Mapping
+from typing import Any, Callable, Mapping, cast
 
 from artemis.core.capabilities import CapabilityId, CapabilityManifest
+from artemis.core.identity import PlatformFamily
 from artemis.devices.composition import CompositionRequest
 
 __all__ = [
@@ -74,26 +76,77 @@ class AdapterFactory:
             raise ValueError("adapter version must not be empty")
 
 
+def _scope(value: object) -> frozenset[PlatformFamily]:
+    """Coerce a profile scope (one family or a set) into a validated set (ADR-016 §7)."""
+
+    if isinstance(value, (str, PlatformFamily)):
+        items: list[object] = [value]
+    elif isinstance(value, Iterable):
+        items = list(value)
+    else:
+        raise ValueError(f"profile scope must be a family or a set, got {value!r}")
+    resolved: set[PlatformFamily] = set()
+    for item in items:
+        try:
+            resolved.add(
+                item
+                if isinstance(item, PlatformFamily)
+                else PlatformFamily(str(item).strip().lower())
+            )
+        except ValueError as exc:
+            raise ValueError(f"profile scope has unknown target family {item!r}") from exc
+    if not resolved:
+        raise ValueError("profile scope must not be empty")
+    return frozenset(resolved)
+
+
 @dataclass(frozen=True)
 class DeviceProfile:
+    """One composition a profile builder can construct, for one or more target families.
+
+    ``scope`` is a set, not a name: a topology profile such as ``uvc_hid`` serves iOS,
+    macOS, Windows and Linux alike, and the registry must be able to say so. A bare
+    family is accepted for callers and tests that only ever serve one.
+    """
+
     profile_id: str
-    platform_family: str
+    scope: frozenset[PlatformFamily] | str | PlatformFamily
     required_capabilities: tuple[str, ...] = ()
+    #: At least one of these must be present ("any of"), unlike ``required_capabilities``
+    #: which are all required. A UVC+HID rig accepts a relative or an absolute pointer
+    #: report, so demanding one specific channel would exclude valid hardware.
+    any_of_capabilities: tuple[str, ...] = ()
     optional_capabilities: tuple[str, ...] = ()
     adapter_ids: tuple[str, ...] = ()
     build: Callable[[CompositionRequest, AdapterRegistry], ProfileBuild] | None = None
 
+    @property
+    def platform_family(self) -> str:
+        """Single-family view for logs and pre-scope callers.
+
+        A wider scope has no single family; it is joined instead of picking one and
+        pretending the others do not exist.
+        """
+
+        scope = cast("frozenset[PlatformFamily]", self.scope)
+        families = sorted(family.value for family in scope)
+        return families[0] if len(families) == 1 else ",".join(families)
+
     def __post_init__(self) -> None:
         if not str(self.profile_id).strip():
             raise ValueError("profile_id must not be empty")
-        if not str(self.platform_family).strip():
-            raise ValueError("profile platform_family must not be empty")
-        for capability in (*self.required_capabilities, *self.optional_capabilities):
+        object.__setattr__(self, "scope", _scope(self.scope))
+        for capability in (
+            *self.required_capabilities,
+            *self.any_of_capabilities,
+            *self.optional_capabilities,
+        ):
             # Raises for ids outside the ADR-001 catalog.
             from artemis.core.capabilities import spec
 
             spec(capability)
         object.__setattr__(self, "required_capabilities", tuple(self.required_capabilities))
+        object.__setattr__(self, "any_of_capabilities", tuple(self.any_of_capabilities))
         object.__setattr__(self, "optional_capabilities", tuple(self.optional_capabilities))
         object.__setattr__(self, "adapter_ids", tuple(self.adapter_ids))
 
@@ -173,6 +226,15 @@ def _missing(profile: DeviceProfile, capabilities: frozenset[str]) -> tuple[str,
     )
 
 
+def _missing_any(profile: DeviceProfile, capabilities: frozenset[str]) -> tuple[str, ...]:
+    """The unsatisfied "any of" group, or ``()`` when it is satisfied or empty."""
+
+    group = profile.any_of_capabilities
+    if not group or any(capability in capabilities for capability in group):
+        return ()
+    return group
+
+
 def _adapters_missing(profile: DeviceProfile, registry: AdapterRegistry) -> tuple[str, ...]:
     return tuple(
         adapter_id
@@ -192,10 +254,10 @@ def select_device_profile(
 
     if request.profile_id:
         profile = registry.profile(request.profile_id)
-        if platform and profile.platform_family != platform:
+        if platform and platform not in {family.value for family in profile.scope}:
             raise ProfileSelectionError(
                 "platform_mismatch",
-                f"profile {profile.profile_id!r} targets {profile.platform_family!r},"
+                f"profile {profile.profile_id!r} targets {profile.platform_family},"
                 f" not {platform!r}",
                 profile_id=profile.profile_id,
             )
@@ -205,6 +267,14 @@ def select_device_profile(
                 "missing_capability",
                 f"profile {profile.profile_id!r} needs {', '.join(missing)}",
                 missing_capabilities=missing,
+                profile_id=profile.profile_id,
+            )
+        missing_any = _missing_any(profile, capabilities)
+        if missing_any and capabilities:
+            raise ProfileSelectionError(
+                "missing_capability",
+                f"profile {profile.profile_id!r} needs one of {', '.join(missing_any)}",
+                missing_capabilities=missing_any,
                 profile_id=profile.profile_id,
             )
         missing_adapters = _adapters_missing(profile, registry)
@@ -218,13 +288,15 @@ def select_device_profile(
 
     candidates: list[tuple[DeviceProfile, tuple[str, ...]]] = []
     for profile in sorted(registry.profiles, key=lambda item: item.profile_id):
-        if platform and profile.platform_family != platform:
+        if platform and platform not in {family.value for family in profile.scope}:
             continue
         missing_adapters = _adapters_missing(profile, registry)
         if missing_adapters:
             continue
         missing = _missing(profile, capabilities)
         if capabilities and missing:
+            continue
+        if capabilities and _missing_any(profile, capabilities):
             continue
         candidates.append((profile, missing))
 
@@ -251,6 +323,7 @@ def builtin_registry(runtime: Any | None = None) -> AdapterRegistry:
     from artemis.drivers.factory import (
         build_android_profile,
         build_ios_profile,
+        build_macos_profile,
         build_mock_profile,
     )
 
@@ -261,7 +334,7 @@ def builtin_registry(runtime: Any | None = None) -> AdapterRegistry:
     registry.register_profile(
         DeviceProfile(
             profile_id="android.app",
-            platform_family="android",
+            scope=PlatformFamily.ANDROID,
             required_capabilities=(CapabilityId.UI_TREE_READ, CapabilityId.TOUCH_ABSOLUTE),
             adapter_ids=("android.app",),
             build=lambda request, registry: build_android_profile(runtime, request, registry),
@@ -270,7 +343,7 @@ def builtin_registry(runtime: Any | None = None) -> AdapterRegistry:
     registry.register_profile(
         DeviceProfile(
             profile_id="ios.uvc_hid",
-            platform_family="ios",
+            scope=PlatformFamily.IOS,
             required_capabilities=(CapabilityId.FRAME_CAPTURE, CapabilityId.POINTER_RELATIVE),
             adapter_ids=("uvc.capture", "esp32_hid", "serial.command"),
             build=lambda request, registry: build_ios_profile(runtime, request, registry),
@@ -278,8 +351,24 @@ def builtin_registry(runtime: Any | None = None) -> AdapterRegistry:
     )
     registry.register_profile(
         DeviceProfile(
+            # One topology, one target family today: the macOS rig is the only one with
+            # real hardware evidence (BASELINE §16). Windows/Linux reuse the builder once
+            # the composition root can produce their requests.
+            profile_id="uvc_hid",
+            scope=frozenset({PlatformFamily.MACOS}),
+            required_capabilities=(CapabilityId.FRAME_CAPTURE,),
+            any_of_capabilities=(
+                CapabilityId.POINTER_RELATIVE,
+                CapabilityId.POINTER_ABSOLUTE,
+            ),
+            adapter_ids=("uvc.capture", "esp32_hid", "serial.command"),
+            build=lambda request, registry: build_macos_profile(runtime, request, registry),
+        )
+    )
+    registry.register_profile(
+        DeviceProfile(
             profile_id="mock.screen",
-            platform_family="mock",
+            scope=PlatformFamily.MOCK,
             required_capabilities=(CapabilityId.FRAME_CAPTURE,),
             adapter_ids=("mock.screen",),
             build=lambda request, registry: build_mock_profile(runtime, request, registry),

@@ -7,6 +7,7 @@ import asyncio
 import pytest
 
 from artemis.core.capabilities import CapabilityId
+from artemis.core.identity import PlatformFamily
 from artemis.devices.capability_adapters import (
     android_adapters,
     build_mock_profile,
@@ -16,6 +17,7 @@ from artemis.devices.capability_adapters import (
 from artemis.devices.composition import CompositionRequest
 from artemis.devices.registry import (
     AdapterRegistry,
+    ProfileBuild,
     DeviceProfile,
     ProfileBuildError,
     ProfileSelectionError,
@@ -135,11 +137,126 @@ def test_a_profile_without_a_builder_fails_explicitly():
             )
 
 
-def test_builtin_registry_contains_the_three_reference_profiles():
+def test_builtin_registry_contains_the_reference_profiles():
     registry = builtin_registry()
     assert {profile.profile_id for profile in registry.profiles} == {
         "android.app",
         "ios.uvc_hid",
+        "uvc_hid",       # the macOS topology profile (ADR-016 §7)
         "mock.screen",
     }
     assert len(registry.adapters) == 5
+
+
+def test_a_profile_can_serve_several_target_families():
+    registry = AdapterRegistry()
+    registry.register_profile(
+        DeviceProfile(
+            "uvc_hid",
+            frozenset({PlatformFamily.IOS, PlatformFamily.MACOS}),
+            required_capabilities=(CapabilityId.FRAME_CAPTURE, CapabilityId.POINTER_RELATIVE),
+            build=lambda request, registry: ProfileBuild(profile_id="uvc_hid"),
+        )
+    )
+    capabilities = frozenset({CapabilityId.FRAME_CAPTURE, CapabilityId.POINTER_RELATIVE})
+
+    for platform in ("ios", "macos"):
+        selection = select_device_profile(
+            CompositionRequest(platform=platform, device_id="x", capability_ids=capabilities),
+            registry,
+        )
+        assert selection.profile_id == "uvc_hid"
+
+    with pytest.raises(ProfileSelectionError) as excinfo:
+        select_device_profile(
+            CompositionRequest(platform="android", device_id="x", capability_ids=capabilities),
+            registry,
+        )
+    assert excinfo.value.reason == "missing_profile"
+
+
+def test_a_single_family_is_accepted_as_a_bare_value():
+    profile = DeviceProfile("p", "android")
+
+    assert profile.scope == frozenset({PlatformFamily.ANDROID})
+    assert profile.platform_family == "android"
+
+
+def test_an_unknown_or_empty_scope_is_rejected():
+    with pytest.raises(ValueError, match="unknown target family"):
+        DeviceProfile("p", "cloud")
+    with pytest.raises(ValueError, match="must not be empty"):
+        DeviceProfile("p", frozenset())
+
+
+def test_the_single_family_view_joins_a_wider_scope():
+    profile = DeviceProfile(
+        "p", frozenset({PlatformFamily.MACOS, PlatformFamily.IOS, PlatformFamily.WINDOWS})
+    )
+
+    assert profile.platform_family == "ios,macos,windows"
+    assert profile.scope == frozenset(
+        {PlatformFamily.IOS, PlatformFamily.MACOS, PlatformFamily.WINDOWS}
+    )
+
+
+def test_a_profile_can_accept_any_of_several_pointer_channels():
+    """A UVC+HID rig is driveable by a relative or an absolute pointer report.
+
+    The requirement is a choice, not a conjunction: a relative-only board and an
+    absolute-only board must both select the same profile.
+    """
+
+    from artemis.devices.registry import ProfileBuild
+
+    registry = AdapterRegistry()
+    registry.register_profile(
+        DeviceProfile(
+            "uvc_hid",
+            frozenset({PlatformFamily.IOS, PlatformFamily.MACOS}),
+            required_capabilities=(CapabilityId.FRAME_CAPTURE,),
+            any_of_capabilities=(CapabilityId.POINTER_RELATIVE, CapabilityId.POINTER_ABSOLUTE),
+            build=lambda request, registry: ProfileBuild(profile_id="uvc_hid"),
+        )
+    )
+
+    for pointer in (CapabilityId.POINTER_RELATIVE, CapabilityId.POINTER_ABSOLUTE):
+        selection = select_device_profile(
+            CompositionRequest(
+                platform="macos",
+                device_id="x",
+                capability_ids=frozenset({CapabilityId.FRAME_CAPTURE, pointer}),
+            ),
+            registry,
+        )
+        assert selection.profile_id == "uvc_hid"
+
+    with pytest.raises(ProfileSelectionError) as excinfo:
+        select_device_profile(
+            CompositionRequest(
+                platform="macos",
+                device_id="x",
+                profile_id="uvc_hid",
+                capability_ids=frozenset(
+                    {CapabilityId.FRAME_CAPTURE, CapabilityId.TOUCH_ABSOLUTE}
+                ),
+            ),
+            registry,
+        )
+    assert excinfo.value.reason == "missing_capability"
+    assert set(excinfo.value.missing_capabilities) == {
+        CapabilityId.POINTER_RELATIVE,
+        CapabilityId.POINTER_ABSOLUTE,
+    }
+    assert "one of" in str(excinfo.value)
+
+
+def test_the_any_of_group_is_optional_for_profiles_that_need_no_choice():
+    profile = DeviceProfile("p", "android")
+
+    assert profile.any_of_capabilities == ()
+
+
+def test_an_any_of_group_rejects_unknown_capability_ids():
+    with pytest.raises(ValueError, match="unknown capability"):
+        DeviceProfile("p", "android", any_of_capabilities=("pointer.magic",))

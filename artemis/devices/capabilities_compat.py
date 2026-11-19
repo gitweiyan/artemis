@@ -73,7 +73,10 @@ def capability_set_from_view(
         capability = FLAG_TO_CAPABILITY.get(flag)
         values[flag] = bool(capability and view.supports(capability, for_execution=for_execution))
     # pointer-precheck is a derived policy, not a catalog capability (ADR-001 §D1).
+    # It is only owed when the relative pointer is the *only* way to place the click;
+    # an absolute pointer channel makes the aim deterministic (ADR-016 §4.4).
     values["requires_pointer_precheck"] = bool(
         view.supports(CapabilityId.POINTER_RELATIVE, for_execution=for_execution)
+        and not view.supports(CapabilityId.POINTER_ABSOLUTE, for_execution=for_execution)
     )
     return CapabilitySet(**values)

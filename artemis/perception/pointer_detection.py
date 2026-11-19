@@ -8,7 +8,7 @@ chooses the eyes, this finds the pointer, and the skill's aim loop decides the m
 from __future__ import annotations
 
 import io
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from PIL import Image, ImageChops
 
@@ -49,6 +49,27 @@ class Pointer:
     y: float
     confidence: float
     method: str
+
+
+class VariantTaggedDetector:
+    """Name the pointer *form* that produced a detection (ADR-016 §4.4).
+
+    macOS shows an arrow over controls and an I-beam over editable text. The form is an
+    observation about the surface under the pointer — an I-beam means a click sets a
+    caret rather than activating a control — so it travels with the reading instead of
+    being thrown away.
+    """
+
+    def __init__(self, variant_id: str, detector):
+        self.variant_id = str(variant_id)
+        self.detector = detector
+
+    def detect(self, image: bytes, near: tuple[float, float] | None = None):
+        found = self.detector.detect(image, near=near)
+        if found is None:
+            return None
+        method = str(getattr(found, "method", "") or "detector")
+        return replace(found, method=f"{method}:{self.variant_id}")
 
 
 class PointerTracker:

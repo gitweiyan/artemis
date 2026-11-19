@@ -1,10 +1,16 @@
-"""Pure device composition selection (ADR-005, moved to L4).
+"""Pure device composition selection (ADR-005, moved to L4; two axes per ADR-016).
 
-The rule is a table, not a platform branch:
+The rule is a table over two independent axes, not a platform branch:
 
-    app tree + absolute tap -> app control (fastest, most stable)
-    no tree, UVC rig        -> UVC perception + relative HID (needs pointer precheck)
-    no tree, camera         -> camera + relative HID (absolute last resort)
+    observation = closest channel the device actually offers
+                  ui tree + screenshot > UVC frame > camera frame
+    actuation   = the input channel that matches what the device exposes
+                  absolute input (tree + absolute tap) > relative HID pointer
+
+The chosen pair keeps the legacy shape (``app`` / ``uvc-hid`` / ``camera-hid``) so callers
+and tests are unchanged, but the pair is now a *projection* of
+:class:`~artemis.devices.access_plan.AccessPlan`. Adding a channel or a backend is a
+catalog entry plus a builder — not another platform branch in the driver factory.
 
 This module reads no environment, opens no device and imports no capture/control
 implementation. The Profile builder turns a :class:`Composition` into objects.
@@ -14,6 +20,12 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+from artemis.devices.access_plan import (
+    CAPTURE_MODES,
+    AccessFacts,
+    AccessPlanError,
+    select_access_plan,
+)
 from artemis.devices.capabilities import CapabilitySet
 
 __all__ = [
@@ -24,12 +36,9 @@ __all__ = [
     "select_composition",
 ]
 
-#: How a UVC source may be read: one live frame per grab, or one persistent stream.
-CAPTURE_MODES = ("frame", "stream")
-
-
-class CompositionError(RuntimeError):
-    """No composition can be built for this device, and why."""
+#: The planning failure, under its historical name. ``select_composition`` only ever
+#: fails because no plan exists, so the two names must stay interchangeable.
+CompositionError = AccessPlanError  # alias: legacy selector name (ADR-016)
 
 
 @dataclass(frozen=True)
@@ -50,10 +59,27 @@ class CompositionRequest:
     profile_id: str | None = None
     capability_ids: frozenset[str] = frozenset()
 
+    def as_facts(self) -> AccessFacts:
+        """The planning facts this request carries (registry-only fields dropped)."""
+
+        return AccessFacts(
+            platform=self.platform,
+            capabilities=self.capabilities,
+            capture_mode=self.capture_mode,
+            uvc_available=self.uvc_available,
+            camera_available=self.camera_available,
+            capability_ids=self.capability_ids,
+        )
+
 
 @dataclass(frozen=True)
 class Composition:
-    """The chosen perception/control composition, and why."""
+    """The chosen perception/control composition, and why.
+
+    ``perception`` and ``control`` are the *tokens* of two independently selected
+    channels; ``kind`` is their display label (ADR-016 §4.2). Do not branch on ``kind``:
+    read the capability view, or the plan, when a decision is needed.
+    """
 
     kind: str
     perception: tuple[str, ...]
@@ -63,70 +89,15 @@ class Composition:
     reason: str
 
 
-def _has_absolute_app_control(capabilities: CapabilitySet) -> bool:
-    return bool(capabilities.supports_ui_tree and capabilities.supports_absolute_tap)
-
-
-def _has_relative_pointer(capabilities: CapabilitySet) -> bool:
-    return bool(capabilities.supports_relative_pointer)
-
-
 def select_composition(request: CompositionRequest) -> Composition:
     """The composition for ``request``, or :class:`CompositionError` naming the gap."""
-    capabilities = request.capabilities
 
-    if _has_absolute_app_control(capabilities):
-        return Composition(
-            kind="app",
-            perception=("app",),
-            control=("app",),
-            requires_pointer_precheck=False,
-            capture_mode="n/a",
-            reason=(
-                "the device exposes a UI tree and absolute touch, so the app surface is"
-                " the fastest and most stable composition"
-            ),
-        )
-
-    if not _has_relative_pointer(capabilities):
-        raise CompositionError(
-            "no usable control for this device: it has neither absolute touch with a UI"
-            " tree nor a relative pointer (perception alone cannot act)"
-        )
-
-    if request.capture_mode not in CAPTURE_MODES:
-        raise CompositionError(
-            f"unknown capture mode {request.capture_mode!r}; expected one of"
-            f" {', '.join(CAPTURE_MODES)}"
-        )
-
-    if request.uvc_available:
-        return Composition(
-            kind="uvc-hid",
-            perception=("uvc",),
-            control=("hid",),
-            requires_pointer_precheck=True,
-            capture_mode=request.capture_mode,
-            reason=(
-                "no UI tree on this device; a UVC frame plus a relative pointer is the"
-                " best available composition, and the pointer is verified before clicking"
-            ),
-        )
-
-    if request.camera_available:
-        return Composition(
-            kind="camera-hid",
-            perception=("camera",),
-            control=("hid",),
-            requires_pointer_precheck=True,
-            capture_mode="n/a",
-            reason=(
-                "no UI tree and no UVC signal configured; falling back to the physical"
-                " camera with the relative pointer (slowest, needs its own calibration)"
-            ),
-        )
-
-    raise CompositionError(
-        "no usable perception for this device: it has no UI tree and neither a UVC"
-        " capture card nor a camera is configured (set the UVC device, or a camera)"
+    plan = select_access_plan(request.as_facts())
+    return Composition(
+        kind=plan.kind,
+        perception=(plan.observation.token,),
+        control=(plan.actuation.token,),
+        requires_pointer_precheck=plan.requires_pointer_precheck,
+        capture_mode=plan.capture_mode,
+        reason=plan.reason,
     )
