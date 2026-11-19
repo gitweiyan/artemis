@@ -41,10 +41,25 @@ DIRTY_PATHS_LIMIT = 20
 #: config namespace, a missing credential): the capability is missing, not retried.
 LENS_UNAVAILABLE = "lens_unavailable"
 
+#: An action the run dispatched did not succeed. Counted once per action, not per retry.
+ACTION_FAILED = "action_failed"
+#: The pre-execution safety net could not run (no image, no model, repeated errors) and
+#: the action was let through unverified: the gate that exists to stop bad taps is off.
+PRECHECK_BYPASSED = "precheck_bypassed"
+#: An action was dispatched on a screen older than the staleness budget.
+OBSERVATION_STALE = "observation_stale"
+
 #: Kinds that mean a capability was missing, as opposed to a retried call.
 CAPABILITY_KINDS = frozenset(
     {TRANSCRIPT_FALLBACK, VISUAL_SUMMARY_FAILURE, ARCHIVE_INCOMPLETE, LENS_UNAVAILABLE}
 )
+
+#: Kinds that record a failure the run survived. They are not capability losses on their
+#: own — one retried tap is normal — but they are the evidence a reader needs.
+FAILURE_KINDS = frozenset({ACTION_FAILED, PRECHECK_BYPASSED, OBSERVATION_STALE})
+
+#: A run that lost this many actions is not "healthy with retries".
+ACTION_FAILED_DEGRADED_THRESHOLD = 3
 
 _LOG_ATTR = "run_degradations"
 _EXAMPLE_CHARS = 200
@@ -68,13 +83,31 @@ class DegradationLog:
     def total(self) -> int:
         return sum(self.counts.values())
 
+    def failure_counts(self) -> dict[str, int]:
+        """The failure kinds alone, for readers that do not care about the rest."""
+        return {kind: count for kind, count in self.counts.items() if kind in FAILURE_KINDS}
+
+    def capability_degraded(self) -> bool:
+        """A missing capability, a bypassed safety net, or a run that kept losing actions.
+
+        A bypass belongs here even though nothing was "missing": the pre-execution
+        gate is a capability, and running without it is not the same object as a run
+        that had it (2026-11-18: 7 bypasses, ``degradations`` still said 0).
+        """
+        if any(kind in CAPABILITY_KINDS for kind in self.counts):
+            return True
+        if self.counts.get(PRECHECK_BYPASSED, 0) > 0:
+            return True
+        return self.counts.get(ACTION_FAILED, 0) >= ACTION_FAILED_DEGRADED_THRESHOLD
+
     def summary(self) -> dict[str, Any]:
         """The block that goes into ``run_outcome.environment``."""
         return {
             "counts": dict(self.counts),
             "total": self.total,
             "examples": dict(self.examples),
-            "capability_degraded": any(kind in CAPABILITY_KINDS for kind in self.counts),
+            "failure_counts": self.failure_counts(),
+            "capability_degraded": self.capability_degraded(),
         }
 
 
@@ -223,7 +256,12 @@ def build_run_environment(ctx: Any, client: Any = None) -> dict[str, Any]:
 
 
 __all__ = [
+    "ACTION_FAILED",
+    "ACTION_FAILED_DEGRADED_THRESHOLD",
     "ARCHIVE_INCOMPLETE",
+    "OBSERVATION_STALE",
+    "PRECHECK_BYPASSED",
+    "FAILURE_KINDS",
     "amend_run_outcome",
     "CAPABILITY_KINDS",
     "TRANSCRIPT_FALLBACK",

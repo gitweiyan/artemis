@@ -465,3 +465,26 @@ def test_an_incomplete_archive_without_a_verdict_is_harmless(tmp_path):
 
     assert report.steps == 3
     assert not (tmp_path / "traces" / SESSION_ID / "run_outcome.json").exists()
+
+
+def test_status_json_reports_the_failures_the_run_survived(tmp_path):
+    """G4: the archive of a run with 8 failed actions must not say ``total: 0``."""
+
+    from artemis.runtime import degradations
+
+    archive = tmp_path / "archive"
+    archive.mkdir()
+    ctx = _ctx(tmp_path)
+    for _ in range(4):
+        degradations.record(ctx, degradations.ACTION_FAILED, "tap: no visible change")
+    degradations.record(ctx, degradations.PRECHECK_BYPASSED, "the port returned no image")
+
+    _module().write_run_status(ctx, archive, _terminal_task())
+
+    block = json.loads((archive / "status.json").read_text(encoding="utf-8"))["degradations"]
+    assert block["failure_counts"] == {
+        degradations.ACTION_FAILED: 4,
+        degradations.PRECHECK_BYPASSED: 1,
+    }
+    assert block["total"] == 5
+    assert block["capability_degraded"] is True

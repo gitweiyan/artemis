@@ -107,3 +107,60 @@ def test_environment_without_a_backend_summary_still_carries_what_it_knows(monke
 
     assert environment["degradations"]["total"] == 0
     assert len(environment["code"]["head"]) >= 7
+
+
+def test_failure_kinds_are_reported_separately_from_capability_kinds():
+    """G4: a run must be able to say "8 actions failed" without claiming a lost model."""
+    dg = _module()
+    log = dg.DegradationLog()
+
+    log.record(dg.ACTION_FAILED, "tap: no visible change")
+    log.record(dg.VISUAL_SUMMARY_FAILURE, "no lens on this run")
+
+    summary = log.summary()
+
+    assert summary["failure_counts"] == {dg.ACTION_FAILED: 1}
+    assert summary["counts"][dg.VISUAL_SUMMARY_FAILURE] == 1
+
+
+def test_a_few_failed_actions_are_not_yet_a_degraded_capability():
+    dg = _module()
+    log = dg.DegradationLog()
+
+    log.record(dg.ACTION_FAILED, "retried")
+    log.record(dg.ACTION_FAILED, "retried")
+
+    assert log.summary()["capability_degraded"] is False
+
+
+def test_a_run_that_keeps_losing_actions_is_degraded():
+    dg = _module()
+    log = dg.DegradationLog()
+
+    for index in range(dg.ACTION_FAILED_DEGRADED_THRESHOLD):
+        log.record(dg.ACTION_FAILED, f"attempt {index}")
+
+    assert log.summary()["capability_degraded"] is True
+
+
+def test_one_bypassed_safety_net_is_a_degraded_run():
+    """2026-11-18: 7 bypasses and ``degradations`` still reported ``total: 0``."""
+    dg = _module()
+    log = dg.DegradationLog()
+
+    log.record(dg.PRECHECK_BYPASSED, "the port returned no image")
+
+    summary = log.summary()
+    assert summary["failure_counts"] == {dg.PRECHECK_BYPASSED: 1}
+    assert summary["capability_degraded"] is True
+
+
+def test_stale_dispatches_are_counted_but_do_not_claim_a_lost_capability():
+    dg = _module()
+    log = dg.DegradationLog()
+
+    log.record(dg.OBSERVATION_STALE, "34.0s > 30.0s")
+
+    summary = log.summary()
+    assert summary["failure_counts"] == {dg.OBSERVATION_STALE: 1}
+    assert summary["capability_degraded"] is False

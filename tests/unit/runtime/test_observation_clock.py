@@ -46,7 +46,8 @@ def test_without_a_capture_stamp_there_is_no_verdict():
     assert _module().skew_s(ctx, now=10.0) is None
 
 
-def test_dispatch_notes_the_skew_and_warns_when_the_observation_is_stale(caplog):
+def test_dispatch_notes_the_skew_and_warns_when_the_observation_is_stale(caplog, monkeypatch):
+    monkeypatch.delenv("ARTEMIS_FLASH_MAX_OBSERVATION_AGE_S", raising=False)
     ctx = SimpleNamespace()
     _module().stamp_capture(ctx, now=0.0)
 
@@ -56,6 +57,10 @@ def test_dispatch_notes_the_skew_and_warns_when_the_observation_is_stale(caplog)
     assert skew == 9.0
     assert ctx.observation_skew_s == 9.0
     assert "stale observation" in caplog.text.lower()
+
+    from artemis.runtime import degradations
+
+    assert degradations.log_for(ctx).summary()["failure_counts"] == {degradations.OBSERVATION_STALE: 1}
 
 
 def test_dispatch_stays_quiet_when_the_observation_is_fresh(caplog):
@@ -70,7 +75,44 @@ def test_dispatch_stays_quiet_when_the_observation_is_fresh(caplog):
     assert not caplog.records, "a fresh observation must not warn"
 
 
-def test_the_warning_threshold_is_five_seconds_and_overridable_per_context(caplog):
+def test_the_warning_threshold_follows_the_runs_observation_budget(monkeypatch):
+    """I4: the net refuses at 30 s on the macOS rig, so the warning uses 30 s too.
+
+    2026-11-18: 19 warnings in one 18-step run and 4 in a 6-step one, all at 5 s,
+    while the safety net's budget was 30 s — the numbers disagreed with each other.
+    """
+
+    monkeypatch.setenv("ARTEMIS_FLASH_MAX_OBSERVATION_AGE_S", "30")
+
+    assert _module().warn_after_seconds(SimpleNamespace()) == 30.0
+
+
+def test_a_twelve_second_observation_no_longer_warns_when_the_budget_is_thirty(
+    monkeypatch, caplog
+):
+    monkeypatch.setenv("ARTEMIS_FLASH_MAX_OBSERVATION_AGE_S", "30")
+    ctx = SimpleNamespace()
+    _module().stamp_capture(ctx, now=0.0)
+
+    with caplog.at_level(logging.WARNING):
+        _module().note_dispatch_skew(ctx, now=12.0)
+
+    assert not caplog.records, "12 s is inside a 30 s budget"
+
+
+def test_an_unconfigured_run_keeps_the_five_second_default(monkeypatch):
+    monkeypatch.delenv("ARTEMIS_FLASH_MAX_OBSERVATION_AGE_S", raising=False)
+
+    assert _module().warn_after_seconds(SimpleNamespace()) == 5.0
+
+
+def test_an_invalid_budget_falls_back_instead_of_raising(monkeypatch):
+    monkeypatch.setenv("ARTEMIS_FLASH_MAX_OBSERVATION_AGE_S", "soon")
+
+    assert _module().warn_after_seconds(SimpleNamespace()) == 5.0
+
+
+def test_the_warning_threshold_is_overridable_per_context(caplog):
     assert _module().STALE_OBSERVATION_WARN_SECONDS == 5.0
 
     ctx = SimpleNamespace(stale_observation_warn_s=1.0)

@@ -73,13 +73,29 @@ def captured_at(ctx: Any) -> float | None:
 
 
 def warn_after_seconds(ctx: Any) -> float:
-    """The threshold for this run: the context's override, else the default."""
+    """The threshold for this run: context override, else the run's own budget.
+
+    There is exactly one budget per run (I4). The safety net refuses an action whose
+    observation is older than ``safety.flash.max_observation_age_s()``; warning at a
+    different number made every macOS action look stale (19 warnings in one 18-step
+    run, 4 in a 6-step run) while the net was still happy at 30 s.
+    """
     value = getattr(ctx, _THRESHOLD_ATTR, None)
-    return (
-        float(value)
-        if isinstance(value, (int, float)) and value > 0
-        else STALE_OBSERVATION_WARN_SECONDS
-    )
+    if isinstance(value, (int, float)) and value > 0:
+        return float(value)
+    return run_budget_seconds()
+
+
+def run_budget_seconds() -> float:
+    """The run's observation budget, from the one place that owns it. Never raises."""
+
+    try:
+        # Imported here: ``safety`` must stay importable without the runtime package.
+        from artemis.safety.flash import max_observation_age_s
+
+        return float(max_observation_age_s())
+    except (ImportError, ValueError, TypeError, AttributeError):
+        return STALE_OBSERVATION_WARN_SECONDS
 
 
 def skew_s(ctx: Any, *, now: float | None = None) -> float | None:
@@ -102,6 +118,11 @@ def note_dispatch_skew(ctx: Any, *, now: float | None = None) -> float | None:
     _stamp(ctx, _SKEW_ATTR, skew)
     threshold = warn_after_seconds(ctx)
     if skew > threshold:
+        # The run has to be able to count this: a screen that ages past the budget
+        # explains later failures better than any single action's error message.
+        from artemis.runtime import degradations
+
+        degradations.record(ctx, degradations.OBSERVATION_STALE, f"{skew:.1f}s > {threshold:.1f}s")
         logger.warning(
             f"Stale observation: this action left the operator {skew:.1f}s after the screen it "
             f"was planned from (threshold {threshold:.1f}s). If the target is gone or moved, the "
@@ -126,6 +147,7 @@ __all__ = [
     "captured_at",
     "note_dispatch_skew",
     "skew_metadata",
+    "run_budget_seconds",
     "skew_s",
     "stamp_capture",
     "warn_after_seconds",
