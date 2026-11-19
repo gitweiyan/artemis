@@ -16,7 +16,7 @@
 
 import os
 from dataclasses import replace
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, Callable
 
 from adbutils import AdbClient
 
@@ -94,93 +94,52 @@ def _descriptor_screen_size(ctx: "ArtemisContext") -> tuple[int, int] | None:
     return (width, height) if width > 0 and height > 0 else None
 
 
-def build_ios_profile(runtime, request, registry):
+def _build_uvc_hid_profile(
+    runtime,
+    request,
+    registry,
+    *,
+    profile_id: str,
+    config_factory: Callable[[], Any],
+    screen_size_for: Callable[[Any, Any], tuple[int, int]],
+    descriptor_factory: Callable[[Any, Any, str, tuple[int, int]], Any],
+    policy_factory: Callable[[Any], Any],
+    rig_for: Callable[[Any, tuple[int, int]], Any],
+    driver_factory: Callable[[Any, Any], BaseDeviceDriver],
+    crop_probe: Callable[[Any], Any] | None = None,
+    compose: Callable[[Any, Any], None] | None = None,
+    before_descriptor: Callable[[Any, Any], None] | None = None,
+    adapter_state: Callable[[Any], dict[str, Any]] | None = None,
+    lease_description: str | None = None,
+) -> ProfileBuild:
+    """Assemble one UVC-observed, HID-actuated target (ADR-016 §4.4).
+
+    A capture card and a HID board are the same rig whatever runs behind them, so the
+    assembly order lives here once. A platform wrapper supplies only the callables that
+    actually differ: its config, how it measures its crop, whether it reconciles the
+    screen size against the capture, which policy drives the pointer, and the driver
+    surface. Everything else — descriptor fingerprint, leases, capture/control
+    construction, capability evidence, cleanup and the context attach — is shared.
+    """
+
     ctx = runtime
     if ctx is None:
         raise ProfileBuildError(
-            "runtime_required", "iOS profile needs a runtime context", profile_id="ios.uvc_hid"
+            "runtime_required", f"{profile_id} needs a runtime context", profile_id=profile_id
         )
 
-    from artemis.devices.ios_uvc import build_ios_uvc_session
-    from artemis.drivers.ios.config import IosRuntimeConfig, camera_available_from_env
-    from artemis.drivers.ios.ios_uvc_hid_driver import IOSUvcHidDriver
-    from artemis.devices.composition import (
-        CompositionError,
-        CompositionRequest,
-        select_composition,
-    )
-    from artemis.adapters.uvc import UvcCapture, UvcStream
-    from artemis.adapters.esp32_control import Esp32BridgeControl
-
-    ios = IosRuntimeConfig.from_env()
-    if not ios.uvc_crop_explicit and ios.capture_mode != "stream":
-        # The crop is a property of where the phone sits on the card, not of this
-        # code. Measure it once from a native frame instead of trusting a constant
-        # that a re-seat or a card swap silently invalidates; an explicit
-        # ARTEMIS_UVC_CROP always wins (a bad measurement is worse than a pin).
-        from artemis.drivers.ios.crop import detect_uvc_crop
-
-        measured, why = detect_uvc_crop(device=ios.uvc_device, size=ios.uvc_size)
-        if measured is not None:
-            ios = replace(ios, uvc_crop=measured)
-            logger.info(
-                f"UV C crop measured from a frame: {measured} ({why}); pin it with ARTEMIS_UVC_CROP"
-            )
-        else:
-            logger.warning(f"UV C crop could not be measured ({why}); using {ios.uvc_crop}")
-    elif not ios.uvc_crop_explicit:
-        # Stream mode owns one persistent capture; a second one-shot grab to measure
-        # the crop would defeat the point. Keep the pinned value and let the smoke's
-        # frame_fit stage report a crop that no longer frames the phone.
-        logger.info(
-            "UV C crop stays as configured (stream mode): run ARTEMIS_UVC_HID_CAPTURE=frame"
-            " artemis rig-smoke to measure it (legacy: ARTEMIS_IOS_CAPTURE, artemis ios-smoke)"
-        )
-    composition = select_composition(
-        CompositionRequest(
-            platform="ios",
-            device_id=getattr(ctx.device, "device_id", "ios-uvc"),
-            capabilities=IOSUvcHidDriver.capabilities,
-            screen_size=_descriptor_screen_size(ctx) or ios.screen_size,
-            uvc_available=True,
-            camera_available=camera_available_from_env(),
-            capture_mode=ios.capture_mode,
-        )
-    )
-    logger.info(f"Composition: {composition.kind} — {composition.reason}")
-    if composition.kind != "uvc-hid":
-        # Only the UVC + HID builder exists today; saying so beats pretending.
-        raise CompositionError(
-            f"composition {composition.kind!r} is not buildable yet ({composition.reason})"
-        )
+    config = config_factory()
+    if crop_probe is not None:
+        config = crop_probe(config)
+    if compose is not None:
+        compose(ctx, config)
+    if before_descriptor is not None:
+        before_descriptor(ctx, config)
 
     host = resolve_host_id()
     session_id = os.environ.get("ARTEMIS_SESSION_ID") or None
-    from artemis.core.identity import IdentitySource
-    from artemis.drivers.ios.uvc_identity import resolve_uvc_identity
-
-    explicit_uvc_key = (os.environ.get("ARTEMIS_UVC_IDENTITY_KEY") or "").strip() or None
-    strict_uvc = (os.environ.get("ARTEMIS_UVC_IDENTITY_STRICT") or "").strip() == "1"
-    uvc_identity = resolve_uvc_identity(
-        ios.uvc_device,
-        explicit_key=explicit_uvc_key,
-        strict=strict_uvc,
-        host_id=host,
-        port_hint=ios.uvc_port_hint,
-    )
-    if uvc_identity.source is IdentitySource.CONFIG_HINT:
-        logger.warning(
-            f"UVC identity for {ios.uvc_device!r} is a config hint ({uvc_identity.key});"
-            " set a stable USB serial/port path before exclusive multi-rig use"
-        )
-    descriptor = descriptor_from_device_context(
-        ctx,
-        host_id=host,
-        alias=device_alias(),
-        ios_config=ios,
-        uvc_hardware_key=uvc_identity.key,
-        uvc_identity_source=uvc_identity.source,
-    )
+    screen_size = screen_size_for(ctx, config)
+    descriptor = descriptor_factory(ctx, config, host, screen_size)
     descriptor = replace(
         descriptor,
         fingerprint=capability_fields_for(
@@ -191,7 +150,7 @@ def build_ios_profile(runtime, request, registry):
     )
     leases = LeaseSet(
         host_id=host,
-        description="ios.uvc_hid",
+        description=lease_description or profile_id,
         session_id=session_id,
     )
     if leases_enabled():
@@ -201,32 +160,25 @@ def build_ios_profile(runtime, request, registry):
     control = None
     completed = False
     try:
-        capture_factory = UvcStream if ios.capture_mode == "stream" else UvcCapture
+        from artemis.adapters.esp32_control import Esp32BridgeControl
+        from artemis.adapters.uvc import UvcCapture, UvcStream
+        from artemis.devices.uvc_hid import build_uvc_hid_session
+
+        capture_factory = UvcStream if config.capture_mode == "stream" else UvcCapture
         capture = capture_factory(
-            ios.uvc_device,
-            size=ios.uvc_size,
+            config.uvc_device,
+            size=config.uvc_size,
             framerate=30,
-            crop=ios.uvc_crop,
-            timeout_s=3.0 if ios.capture_mode == "stream" else 12.0,
+            crop=config.uvc_crop,
+            timeout_s=3.0 if config.capture_mode == "stream" else 12.0,
         )
-        control = Esp32BridgeControl(ios.esp32_port, ack_timeout_s=3.0)
-        # The action layer converts normalized coordinates against the *device
-        # descriptor*, so the session geometry must use the same screen size or every
-        # tap lands off by the ratio. The descriptor is itself derived from this config
-        # (ios_device_context); a disagreement is a bug worth seeing in the log.
-        screen_size = _descriptor_screen_size(ctx) or ios.screen_size
-        if screen_size != ios.screen_size:
-            logger.warning(
-                f"iOS descriptor screen size {screen_size} differs from configured"
-                f" {ios.screen_size}; using the descriptor (the action layer's frame)."
-            )
-        session = build_ios_uvc_session(
+        control = Esp32BridgeControl(config.esp32_port, ack_timeout_s=3.0)
+        session = build_uvc_hid_session(
             capture,
             control,
-            frame_size=ios.frame_size,
-            screen_size=screen_size,
-            pointer_gain=ios.pointer_gain,
-            ocr_engine=default_ocr_engine() if ios.enable_ocr else None,
+            rig=rig_for(config, screen_size),
+            policy=policy_factory(config),
+            ocr_engine=default_ocr_engine() if config.enable_ocr else None,
             descriptor=descriptor,
             leases=leases,
             session_id=session_id,
@@ -236,8 +188,7 @@ def build_ios_profile(runtime, request, registry):
                 session.capability_registry = CapabilityRegistry(SqliteCapabilityEvidenceStore())
             except (OSError, RuntimeError, ValueError) as exc:
                 logger.warning(f"Capability evidence store unavailable: {exc}")
-        driver = IOSUvcHidDriver(session)
-        extension = session.adapter_state.get("platform_extension")
+        driver = driver_factory(session, config)
         completed = True
     finally:
         if not completed:
@@ -248,160 +199,272 @@ def build_ios_profile(runtime, request, registry):
     ctx.device_session = session
     _attach_descriptor(ctx, descriptor)
     logger.info(
-        f"Device driver: {driver.device_id} ({ios.describe()}); "
+        f"Device driver: {driver.device_id} ({config.describe()}); "
         f"capabilities: {_describe_capabilities(driver.capabilities)}"
     )
     return ProfileBuild(
-        profile_id="ios.uvc_hid",
+        profile_id=profile_id,
         session=session,
         driver=driver,
-        adapters={"platform_extension": extension},
+        adapters=adapter_state(session) if adapter_state is not None else {},
         leases=leases,
+    )
+
+
+def build_ios_profile(runtime, request, registry):
+    """One iPhone behind a capture card and an ESP32 HID board (ADR-016 PR-3b).
+
+    iOS supplies: its validated rig config, a crop measured from a native frame, the
+    SpringBoard policy, a device descriptor carrying the UVC identity, and the
+    Spotlight-capable driver. The assembly is the shared one.
+    """
+
+    ctx = runtime
+    if ctx is None:
+        raise ProfileBuildError(
+            "runtime_required", "iOS profile needs a runtime context", profile_id="ios.uvc_hid"
+        )
+
+    from artemis.devices.ios_uvc import IOS_POLICY
+    from artemis.devices.uvc_hid import UvcHidRig
+    from artemis.devices.composition import (
+        CompositionError,
+        CompositionRequest,
+        select_composition,
+    )
+    from artemis.drivers.ios.config import IosRuntimeConfig, camera_available_from_env
+    from artemis.drivers.ios.crop import detect_uvc_crop
+    from artemis.drivers.ios.ios_uvc_hid_driver import IOSUvcHidDriver
+    from artemis.drivers.ios.uvc_identity import resolve_uvc_identity
+
+    def crop_probe(config):
+        if config.uvc_crop_explicit:
+            if config.capture_mode == "stream":
+                # Stream mode owns one persistent capture; a second one-shot grab to
+                # measure the crop would defeat the point. Keep the pinned value and let
+                # the smoke's frame_fit stage report a crop that no longer frames the phone.
+                logger.info(
+                    "UV C crop stays as configured (stream mode): run"
+                    " ARTEMIS_UVC_HID_CAPTURE=frame artemis rig-smoke to measure it"
+                    " (legacy: ARTEMIS_IOS_CAPTURE, artemis ios-smoke)"
+                )
+            return config
+        if config.capture_mode == "stream":
+            logger.info(
+                "UV C crop stays as configured (stream mode): run"
+                " ARTEMIS_UVC_HID_CAPTURE=frame artemis rig-smoke to measure it"
+                " (legacy: ARTEMIS_IOS_CAPTURE, artemis ios-smoke)"
+            )
+            return config
+        # The crop is a property of where the phone sits on the card, not of this code.
+        # Measure it once from a native frame instead of trusting a constant that a
+        # re-seat or a card swap silently invalidates; an explicit ARTEMIS_UVC_CROP
+        # always wins (a bad measurement is worse than a pin).
+        measured, why = detect_uvc_crop(device=config.uvc_device, size=config.uvc_size)
+        if measured is not None:
+            logger.info(
+                f"UV C crop measured from a frame: {measured} ({why});"
+                " pin it with ARTEMIS_UVC_CROP"
+            )
+            return replace(config, uvc_crop=measured)
+        logger.warning(f"UV C crop could not be measured ({why}); using {config.uvc_crop}")
+        return config
+
+    def compose(context, config):
+        composition = select_composition(
+            CompositionRequest(
+                platform="ios",
+                device_id=getattr(getattr(context, "device", None), "device_id", "ios-uvc"),
+                capabilities=IOSUvcHidDriver.capabilities,
+                screen_size=_descriptor_screen_size(context) or config.screen_size,
+                uvc_available=True,
+                camera_available=camera_available_from_env(),
+                capture_mode=config.capture_mode,
+            )
+        )
+        logger.info(f"Composition: {composition.kind} — {composition.reason}")
+        if composition.kind != "uvc-hid":
+            # Only the UVC + HID builder exists today; saying so beats pretending.
+            raise CompositionError(
+                f"composition {composition.kind!r} is not buildable yet ({composition.reason})"
+            )
+
+    def screen_size_for(context, config):
+        # The action layer converts normalized coordinates against the *device
+        # descriptor*, so the session geometry must use the same screen size or every
+        # tap lands off by the ratio. The descriptor is itself derived from this config
+        # (ios_device_context); a disagreement is a bug worth seeing in the log.
+        screen_size = _descriptor_screen_size(context) or config.screen_size
+        if screen_size != config.screen_size:
+            logger.warning(
+                f"iOS descriptor screen size {screen_size} differs from configured"
+                f" {config.screen_size}; using the descriptor (the action layer's frame)."
+            )
+        return screen_size
+
+    def descriptor_factory(context, config, host, screen_size):
+        from artemis.core.identity import IdentitySource
+
+        explicit_uvc_key = (os.environ.get("ARTEMIS_UVC_IDENTITY_KEY") or "").strip() or None
+        strict_uvc = (os.environ.get("ARTEMIS_UVC_IDENTITY_STRICT") or "").strip() == "1"
+        uvc_identity = resolve_uvc_identity(
+            config.uvc_device,
+            explicit_key=explicit_uvc_key,
+            strict=strict_uvc,
+            host_id=host,
+            port_hint=config.uvc_port_hint,
+        )
+        if uvc_identity.source is IdentitySource.CONFIG_HINT:
+            logger.warning(
+                f"UVC identity for {config.uvc_device!r} is a config hint"
+                f" ({uvc_identity.key}); set a stable USB serial/port path before"
+                " exclusive multi-rig use"
+            )
+        return descriptor_from_device_context(
+            context,
+            host_id=host,
+            alias=device_alias(),
+            ios_config=config,
+            uvc_hardware_key=uvc_identity.key,
+            uvc_identity_source=uvc_identity.source,
+        )
+
+    return _build_uvc_hid_profile(
+        runtime,
+        request,
+        registry,
+        profile_id="ios.uvc_hid",
+        config_factory=IosRuntimeConfig.from_env,
+        crop_probe=crop_probe,
+        compose=compose,
+        screen_size_for=screen_size_for,
+        descriptor_factory=descriptor_factory,
+        policy_factory=lambda config: IOS_POLICY,
+        rig_for=lambda config, screen_size: UvcHidRig(
+            frame_size=config.frame_size,
+            screen_size=screen_size,
+            pointer_gain=config.pointer_gain,
+        ),
+        driver_factory=lambda session, config: IOSUvcHidDriver(session),
+        adapter_state=lambda session: {
+            "platform_extension": session.adapter_state.get("platform_extension")
+        },
     )
 
 
 def build_macos_profile(runtime, request, registry):
     """A macOS target behind an HDMI capture card and an ESP32 HID board (ADR-016).
 
-    Unlike the iOS builder there is no crop, no pointer gain calibration and no iOS
-    extension: the desktop is captured whole and the board places the pointer with one
-    absolute report.
+    macOS supplies: a config with no pointer gain (the board places the pointer
+    absolutely), a desktop aspect range for the crop measurement, a whole-desktop frame
+    as the fallback when the crop cannot be measured, its own observation budget, and
+    the desktop policy with wheel scrolling. The assembly is the shared one.
     """
+
     ctx = runtime
     if ctx is None:
         raise ProfileBuildError(
             "runtime_required", "macOS profile needs a runtime context", profile_id="uvc_hid"
         )
 
-    from artemis.adapters.esp32_control import Esp32BridgeControl
-    from artemis.adapters.uvc import UvcCapture, UvcStream
-    from artemis.devices.uvc_hid import UvcHidRig, build_uvc_hid_session
+    from artemis.adapters.crop import DESKTOP_ASPECT_RANGE, detect_uvc_crop
+    from artemis.devices.uvc_hid import ScrollModel, UvcHidRig
     from artemis.drivers.macos.config import MacosRuntimeConfig
     from artemis.drivers.macos.policy import MACOS_POLICY
-    from artemis.devices.uvc_hid import ScrollModel
     from artemis.drivers.uvc_hid import UvcHidDriver
 
-    mac = MacosRuntimeConfig.from_env()
-    if not mac.uvc_crop_explicit:
+    def crop_probe(config):
+        if config.uvc_crop_explicit:
+            return config
         # The card letterboxes a 16:10 desktop into a 16:9 frame; those bars shift every
         # normalized coordinate, so measure the content rectangle once instead of
         # trusting a constant that a display-mode change silently invalidates.
-        from artemis.adapters.crop import DESKTOP_ASPECT_RANGE, detect_uvc_crop
-
         measured, why = detect_uvc_crop(
-            device=mac.uvc_device,
-            size=mac.uvc_size,
+            device=config.uvc_device,
+            size=config.uvc_size,
             aspect_range=DESKTOP_ASPECT_RANGE,
         )
         if measured is not None:
-            mac = replace(mac, uvc_crop=measured)
-            logger.info(f"UVC crop measured from a frame: {measured} ({why}); pin it with ARTEMIS_UVC_CROP")
-        else:
-            logger.warning(f"UVC crop could not be measured ({why}); capturing the full frame")
-    # The rig's own budget, unless the operator pinned the generic knobs: a 1080p capture
-    # (~1 s) plus a multi-second LLM turn cannot fit the 5 s default, and the step
-    # summarizer is the largest single per-turn cost here.
-    os.environ.setdefault("ARTEMIS_FLASH_MAX_OBSERVATION_AGE_S", f"{mac.max_observation_age_s:g}")
-    os.environ.setdefault(
-        "ARTEMIS_FLASH_STEP_SUMMARIZER", "1" if mac.step_summarizer else "0"
-    )
-    logger.info(
-        f"macOS run parameters: observation budget"
-        f" {os.environ['ARTEMIS_FLASH_MAX_OBSERVATION_AGE_S']}s,"
-        f" step summarizer={os.environ['ARTEMIS_FLASH_STEP_SUMMARIZER']}"
-    )
-    host = resolve_host_id()
-    session_id = os.environ.get("ARTEMIS_SESSION_ID") or None
-    screen_size = _descriptor_screen_size(ctx) or mac.screen_size
-    from artemis.perception.frame_bounds import frame_aspect_mismatch
+            logger.info(
+                f"UVC crop measured from a frame: {measured} ({why});"
+                " pin it with ARTEMIS_UVC_CROP"
+            )
+            return replace(config, uvc_crop=measured)
+        logger.warning(f"UVC crop could not be measured ({why}); capturing the full frame")
+        return config
 
-    if frame_aspect_mismatch(mac.frame_size, screen_size) > 0.05:
-        # A device context that still carries the card's letterboxed size would map every
-        # normalized coordinate onto the bars. The captured desktop is the truth here.
-        logger.warning(
-            f"macOS screen size {screen_size} does not match the captured frame"
-            f" {mac.frame_size}; using the frame (the action layer's grid)."
+    def before_descriptor(context, config):
+        # The rig's own budget, unless the operator pinned the generic knobs: a 1080p
+        # capture (~1 s) plus a multi-second LLM turn cannot fit the 5 s default, and the
+        # step summarizer is the largest single per-turn cost here.
+        os.environ.setdefault(
+            "ARTEMIS_FLASH_MAX_OBSERVATION_AGE_S", f"{config.max_observation_age_s:g}"
         )
-        screen_size = mac.frame_size
-    descriptor = build_macos_descriptor(
-        device_id=str(getattr(getattr(ctx, "device", None), "device_id", None) or "macos-uvc"),
-        host_id=host,
-        screen_size=screen_size,
-        uvc_device=mac.uvc_device,
-        esp32_port=mac.esp32_port,
-        alias=device_alias(),
-    )
-    descriptor = replace(
-        descriptor,
-        fingerprint=capability_fields_for(
-            descriptor,
-            adapter_id="esp32_hid",
-            adapter_version=get_version(),
-        ),
-    )
-    leases = LeaseSet(host_id=host, description="uvc_hid", session_id=session_id)
-    if leases_enabled():
-        leases.acquire(descriptor.resource_ids)
+        os.environ.setdefault(
+            "ARTEMIS_FLASH_STEP_SUMMARIZER", "1" if config.step_summarizer else "0"
+        )
+        logger.info(
+            f"macOS run parameters: observation budget"
+            f" {os.environ['ARTEMIS_FLASH_MAX_OBSERVATION_AGE_S']}s,"
+            f" step summarizer={os.environ['ARTEMIS_FLASH_STEP_SUMMARIZER']}"
+        )
 
-    capture = None
-    control = None
-    completed = False
-    try:
-        capture_factory = UvcStream if mac.capture_mode == "stream" else UvcCapture
-        capture = capture_factory(
-            mac.uvc_device,
-            size=mac.uvc_size,
-            framerate=30,
-            crop=mac.uvc_crop,
-            timeout_s=3.0 if mac.capture_mode == "stream" else 12.0,
-        )
-        control = Esp32BridgeControl(mac.esp32_port, ack_timeout_s=3.0)
-        session = build_uvc_hid_session(
-            capture,
-            control,
-            rig=UvcHidRig(
-                frame_size=mac.frame_size,
-                screen_size=screen_size,
-                pointer_gain=(1.0, 1.0),
+    def screen_size_for(context, config):
+        from artemis.perception.frame_bounds import frame_aspect_mismatch
+
+        screen_size = _descriptor_screen_size(context) or config.screen_size
+        if frame_aspect_mismatch(config.frame_size, screen_size) > 0.05:
+            # A device context that still carries the card's letterboxed size would map
+            # every normalized coordinate onto the bars. The captured desktop is the
+            # truth here.
+            logger.warning(
+                f"macOS screen size {screen_size} does not match the captured frame"
+                f" {config.frame_size}; using the frame (the action layer's grid)."
+            )
+            return config.frame_size
+        return screen_size
+
+    def descriptor_factory(context, config, host, screen_size):
+        return build_macos_descriptor(
+            device_id=str(
+                getattr(getattr(context, "device", None), "device_id", None) or "macos-uvc"
             ),
-            policy=replace(
-                MACOS_POLICY,
-                scroll=ScrollModel(
-                    "wheel",
-                    px_per_tick=mac.scroll_px_per_tick,
-                    natural=mac.scroll_natural,
-                ),
-            ),
-            ocr_engine=default_ocr_engine() if mac.enable_ocr else None,
-            descriptor=descriptor,
-            leases=leases,
-            session_id=session_id,
+            host_id=host,
+            screen_size=screen_size,
+            uvc_device=config.uvc_device,
+            esp32_port=config.esp32_port,
+            alias=device_alias(),
         )
-        if capability_evidence_enabled():
-            try:
-                session.capability_registry = CapabilityRegistry(SqliteCapabilityEvidenceStore())
-            except (OSError, RuntimeError, ValueError) as exc:
-                logger.warning(f"Capability evidence store unavailable: {exc}")
-        driver = UvcHidDriver(session, device_id="macos-uvc", platform="macos")
-        completed = True
-    finally:
-        if not completed:
-            _close_quietly(control)
-            _close_quietly(capture)
-            leases.release()
 
-    ctx.device_session = session
-    _attach_descriptor(ctx, descriptor)
-    logger.info(
-        f"Device driver: {driver.device_id} ({mac.describe()}); "
-        f"capabilities: {_describe_capabilities(driver.capabilities)}"
-    )
-    return ProfileBuild(
+    def policy_factory(config):
+        return replace(
+            MACOS_POLICY,
+            scroll=ScrollModel(
+                "wheel",
+                px_per_tick=config.scroll_px_per_tick,
+                natural=config.scroll_natural,
+            ),
+        )
+
+    return _build_uvc_hid_profile(
+        runtime,
+        request,
+        registry,
         profile_id="uvc_hid",
-        session=session,
-        driver=driver,
-        adapters={},
-        leases=leases,
+        config_factory=MacosRuntimeConfig.from_env,
+        crop_probe=crop_probe,
+        before_descriptor=before_descriptor,
+        screen_size_for=screen_size_for,
+        descriptor_factory=descriptor_factory,
+        policy_factory=policy_factory,
+        rig_for=lambda config, screen_size: UvcHidRig(
+            frame_size=config.frame_size,
+            screen_size=screen_size,
+            pointer_gain=(1.0, 1.0),
+        ),
+        driver_factory=lambda session, config: UvcHidDriver(
+            session, device_id="macos-uvc", platform="macos"
+        ),
     )
 
 
