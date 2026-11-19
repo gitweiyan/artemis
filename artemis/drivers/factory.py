@@ -38,6 +38,7 @@ from artemis.devices.descriptors import (
 from artemis.drivers.android.adb_driver import AndroidAdbDriver
 from artemis.drivers.base import BaseDeviceDriver
 from artemis.drivers.mock.mock_driver import MockDeviceDriver
+from artemis.drivers.uvc_hid import prepare_pointer_once
 from artemis.perception.ocr_engine import default_ocr_engine
 from artemis.devices.registry import (
     ProfileBuild,
@@ -183,6 +184,11 @@ def _build_uvc_hid_profile(
             leases=leases,
             session_id=session_id,
         )
+        # Before anyone observes: the pointer's connect ritual sends the Home chord,
+        # which replaces the screen. A run that let the first *click* do this aimed at
+        # a screen that no longer existed (measured 2026-11-19: the first tap came back
+        # ``screen_changed`` with zero attempts, then the run stalled on no-ops).
+        prepare_pointer_once(session)
         if capability_evidence_enabled():
             try:
                 session.capability_registry = CapabilityRegistry(SqliteCapabilityEvidenceStore())
@@ -289,6 +295,18 @@ def build_ios_profile(runtime, request, registry):
                 f"composition {composition.kind!r} is not buildable yet ({composition.reason})"
             )
 
+    def before_descriptor(context, config):
+        # One frame costs ~1 s on this card and the LLM turn adds seconds, so the 5 s
+        # freshness default refuses most clicks (measured 2026-11-19: 4 of 21 steps
+        # came back ``stale_frame``). The operator's explicit value always wins.
+        os.environ.setdefault(
+            "ARTEMIS_FLASH_MAX_OBSERVATION_AGE_S", f"{config.max_observation_age_s:g}"
+        )
+        logger.info(
+            "iOS run parameters: observation budget"
+            f" {os.environ['ARTEMIS_FLASH_MAX_OBSERVATION_AGE_S']}s"
+        )
+
     def screen_size_for(context, config):
         # The action layer converts normalized coordinates against the *device
         # descriptor*, so the session geometry must use the same screen size or every
@@ -337,6 +355,7 @@ def build_ios_profile(runtime, request, registry):
         config_factory=IosRuntimeConfig.from_env,
         crop_probe=crop_probe,
         compose=compose,
+        before_descriptor=before_descriptor,
         screen_size_for=screen_size_for,
         descriptor_factory=descriptor_factory,
         policy_factory=lambda config: IOS_POLICY,

@@ -435,3 +435,54 @@ def test_other_keys_still_reach_the_hid_keyboard():
     assert asyncio.run(driver.press_key("enter")) is True
 
     assert sink.calls == [("press_key", "enter")]
+
+
+# --- the pointer must be connected before anyone observes (real-device finding) ---------
+
+
+def test_prepare_pointer_once_runs_the_ritual_one_time():
+    from artemis.drivers.uvc_hid import prepare_pointer_once
+
+    events = []
+    pointer = RitualPointer(events)
+    session = _bare_session(pointer=pointer)
+
+    prepare_pointer_once(session)
+    prepare_pointer_once(session)
+
+    assert pointer.connects == 1, "connect is idempotent: one ritual, not one per call"
+
+
+def test_prepare_pointer_once_skips_a_target_that_asks_for_no_ritual():
+    from artemis.drivers.uvc_hid import prepare_pointer_once
+
+    events = []
+    pointer = RitualPointer(events, home_screen=False, anchor_on_connect=False)
+
+    prepare_pointer_once(_bare_session(pointer=pointer))
+
+    assert pointer.connects == 0
+
+
+def test_prepare_pointer_once_never_hides_the_screen_on_a_broken_hid_link():
+    from artemis.drivers.uvc_hid import prepare_pointer_once
+
+    class Broken:
+        connected = False
+        home_screen = True
+
+        def connect(self):
+            raise RuntimeError("ESP32 HID not ready: mounted=0")
+
+    prepare_pointer_once(_bare_session(pointer=Broken()))  # must not raise
+
+
+def test_connect_does_not_repeat_the_ritual_on_an_already_connected_pointer():
+    events = []
+    pointer = RitualPointer(events)
+    driver = UvcHidDriver(_bare_session(pointer=pointer))
+
+    asyncio.run(driver.connect())
+    asyncio.run(driver.connect())
+
+    assert pointer.connects == 1

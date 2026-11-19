@@ -36,7 +36,7 @@ from third_party.mobile_use.utils.logger import get_logger
 
 logger = get_logger(__name__)
 
-__all__ = ["PointerValidation", "UvcHidDriver"]
+__all__ = ["PointerValidation", "UvcHidDriver", "prepare_pointer_once"]
 
 
 @dataclass(frozen=True)
@@ -86,6 +86,41 @@ def _pointer_ritual_owed(pointer) -> bool:
     if home is None and anchor is None:
         return True
     return bool(home or anchor)
+
+
+def prepare_pointer_once(session) -> None:
+    """Run the rig's pointer connect ritual before anyone observes a frame.
+
+    ``PointerSession.connect()`` sends the policy's Home chord, which *replaces the
+    screen*: a caller that chose its target from a frame of the previous screen would
+    tap blind. Doing it here — at composition, before the first observation — is what
+    keeps that chord out of the first click.
+
+    Idempotent: an already connected pointer is left alone. Best-effort: a dead HID
+    link must not hide the screen, so a failure is logged and the rig stays observable.
+    """
+
+    pointer = getattr(session, "pointer", None)
+    if pointer is None or getattr(pointer, "connected", True):
+        return
+    if not _pointer_ritual_owed(pointer):
+        return
+    ritual = getattr(pointer, "connect", None)
+    if not callable(ritual):
+        pointer.connected = True
+        home = getattr(pointer, "home", None)
+        if callable(home):
+            home()
+        return
+    try:
+        ritual()
+    # The serial/HID stack raises these; an unexpected exception is a bug and should
+    # surface instead of being swallowed by a best-effort preparation.
+    except (AttributeError, RuntimeError, OSError, ValueError) as exc:
+        logger.warning(
+            f"Pointer preflight failed before the first frame ({exc});"
+            " continuing so the screen is still observable"
+        )
 
 
 class UvcHidDriver(BaseDeviceDriver):
@@ -150,22 +185,9 @@ class UvcHidDriver(BaseDeviceDriver):
         opener = getattr(self.session, "open", None)
         if callable(opener):
             opener()
-        pointer = getattr(self.session, "pointer", None)
-        if pointer is not None and _pointer_ritual_owed(pointer):
-            ritual = getattr(pointer, "connect", None)
-            if callable(ritual):
-                # One place for the whole ritual: preflight -> Home chord -> pointer
-                # home. It belongs here, before anyone observes a frame, because the
-                # chord replaces the screen: a caller that already chose a target on the
-                # previous screen would tap blind (2026-11-05: the first click of a run
-                # dismissed Settings mid-tap; ``reflex/mouse.py::_connect_pointer`` is
-                # the backstop).
-                await asyncio.to_thread(ritual)
-            else:
-                pointer.connected = True
-                home = getattr(pointer, "home", None)
-                if callable(home):
-                    home()
+        # Idempotent: the composition root already prepares the pointer before the first
+        # observation, and re-running the ritual would press the Home chord again.
+        await asyncio.to_thread(prepare_pointer_once, self.session)
         prober = getattr(self.session, "probe_capabilities", None)
         if callable(prober):
             try:
@@ -174,30 +196,9 @@ class UvcHidDriver(BaseDeviceDriver):
                 logger.warning(f"Capability probes failed after connect: {exc}")
 
     async def _prepare_pointer(self) -> None:
-        """Run the pointer session's connect ritual before the first observed frame.
+        """The pre-observation guard for callers that reach the driver directly."""
 
-        Best-effort: a dead HID link must not hide the screen, so a failed prep is logged
-        and the frame is still returned. The tap path has its own ``screen_changed``
-        refusal for the case where a connect still happens inside a click.
-        """
-
-        pointer = getattr(self.session, "pointer", None)
-        if pointer is None or getattr(pointer, "connected", True):
-            return
-        if not _pointer_ritual_owed(pointer):
-            return
-        ritual = getattr(pointer, "connect", None)
-        if not callable(ritual):
-            return
-        try:
-            await asyncio.to_thread(ritual)
-        # The serial/HID stack raises these; an unexpected exception is a bug and should
-        # surface instead of being swallowed by a best-effort prep.
-        except (AttributeError, RuntimeError, OSError, ValueError) as exc:
-            logger.warning(
-                f"Pointer preflight failed before the first frame ({exc});"
-                " continuing so the screen is still observable"
-            )
+        await asyncio.to_thread(prepare_pointer_once, self.session)
 
     async def disconnect(self) -> None:
         closer = getattr(self.session, "close", None)

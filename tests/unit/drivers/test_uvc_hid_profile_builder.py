@@ -77,6 +77,10 @@ def wired(monkeypatch):
     """Patch the concrete I/O so the skeleton can be observed without hardware."""
     built: dict = {"captures": [], "controls": [], "sessions": [], "drivers": []}
 
+    # The skeleton publishes the rig's observation budget into the process
+    # environment; a test that runs it must not leave that in the next test.
+    monkeypatch.delenv("ARTEMIS_FLASH_MAX_OBSERVATION_AGE_S", raising=False)
+
     def capture_factory(device, **kwargs):
         capture = FakeCapture(device, **kwargs)
         built["captures"].append(capture)
@@ -223,3 +227,26 @@ def test_a_missing_runtime_context_names_the_profile():
 
     assert excinfo.value.reason == "runtime_required"
     assert "ios.uvc_hid" in str(excinfo.value)
+
+
+def test_the_skeleton_connects_the_pointer_before_it_returns(wired, monkeypatch):
+    """A run's first click used to trigger the connect ritual *inside* the click.
+
+    Real-device trace 2026-11-19: the flash run's first tap came back
+    ``incident=screen_changed, attempts=0`` — no click was executed, because the
+    ritual's Cmd+H ran mid-tap. Nothing in the Agent path called ``driver.connect()``.
+    The composition root now performs it once, before anyone can observe.
+    """
+
+    calls = []
+    monkeypatch.setattr(
+        "artemis.drivers.factory.prepare_pointer_once",
+        lambda session: calls.append(session),
+        raising=False,
+    )
+
+    build = factory_module._build_uvc_hid_profile(
+        SimpleNamespace(), SimpleNamespace(device=None), None, **_spec([])
+    )
+
+    assert calls == [build.session]
