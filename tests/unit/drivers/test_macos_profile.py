@@ -44,8 +44,10 @@ def test_the_registry_selects_uvc_hid_for_a_macos_request():
     selection = select_device_profile(_request(), builtin_registry())
 
     assert selection.profile_id == "uvc_hid"
-    assert selection.profile.scope == frozenset({PlatformFamily.MACOS})
-    assert selection.profile.platform_family == "macos"
+    # The topology serves every family the rig is wired to (ADR-016 §7 / PR-3b); iOS
+    # additionally keeps its more specific ``ios.uvc_hid`` alias profile.
+    assert selection.profile.scope == frozenset({PlatformFamily.IOS, PlatformFamily.MACOS})
+    assert selection.profile.platform_family == "ios,macos"
 
 
 def test_a_relative_only_board_also_selects_the_same_profile():

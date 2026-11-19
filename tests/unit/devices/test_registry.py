@@ -260,3 +260,73 @@ def test_the_any_of_group_is_optional_for_profiles_that_need_no_choice():
 def test_an_any_of_group_rejects_unknown_capability_ids():
     with pytest.raises(ValueError, match="unknown capability"):
         DeviceProfile("p", "android", any_of_capabilities=("pointer.magic",))
+
+
+# --- the UVC+HID topology serves every family the rig is wired to (ADR-016 PR-3b) ------
+
+
+def test_the_uvc_hid_profile_serves_both_rig_families():
+    registry = builtin_registry()
+    profile = registry.profile("uvc_hid")
+
+    assert profile.scope == frozenset({PlatformFamily.IOS, PlatformFamily.MACOS})
+    assert profile.adapter_ids == ("uvc.capture", "esp32_hid", "serial.command")
+
+
+def test_an_ios_request_without_a_pinned_profile_still_selects_the_ios_profile():
+    """Two profiles now match an iOS request; the more specific one must win."""
+
+    registry = builtin_registry()
+    selection = select_device_profile(
+        CompositionRequest(
+            platform="ios",
+            device_id="ios-uvc",
+            capability_ids=frozenset(
+                {CapabilityId.FRAME_CAPTURE, CapabilityId.POINTER_RELATIVE}
+            ),
+        ),
+        registry,
+    )
+
+    assert selection.profile_id == "ios.uvc_hid"
+
+
+def test_a_macos_request_selects_the_topology_profile():
+    registry = builtin_registry()
+    selection = select_device_profile(
+        CompositionRequest(
+            platform="macos",
+            device_id="macos-uvc",
+            capability_ids=frozenset({CapabilityId.FRAME_CAPTURE, CapabilityId.POINTER_ABSOLUTE}),
+        ),
+        registry,
+    )
+
+    assert selection.profile_id == "uvc_hid"
+
+
+def test_the_topology_profile_dispatches_the_builder_by_platform(monkeypatch):
+    """The rig builder is chosen from the request's platform, not from a fixed lambda."""
+
+    from artemis.devices import registry as registry_module
+    from artemis.drivers import factory as factory_module
+
+    built: list[str] = []
+    monkeypatch.setattr(
+        factory_module,
+        "build_ios_profile",
+        lambda runtime, request, reg: built.append("ios") or ProfileBuild(profile_id="ios.uvc_hid"),
+    )
+    monkeypatch.setattr(
+        factory_module,
+        "build_macos_profile",
+        lambda runtime, request, reg: built.append("macos") or ProfileBuild(profile_id="uvc_hid"),
+    )
+    # builtin_registry imports the builders at call time, so patch before building it.
+    registry = registry_module.builtin_registry()
+    profile = registry.profile("uvc_hid")
+
+    profile.build(CompositionRequest(platform="ios", device_id="x"), registry)
+    profile.build(CompositionRequest(platform="macos", device_id="x"), registry)
+
+    assert built == ["ios", "macos"]

@@ -331,6 +331,27 @@ def builtin_registry(runtime: Any | None = None) -> AdapterRegistry:
     for adapter in (*android_adapters(), *uvc_hid_adapters(), *mock_adapters()):
         registry.register_adapter(adapter)
 
+    def build_uvc_hid_topology(request, registry):
+        """One topology, one rig: the target family picks which wrapper assembles it.
+
+        The platform branch belongs here and nowhere else: a capture card plus a HID
+        board is the same rig whether a phone or a desktop sits behind it, and only the
+        assembly wrapper knows that family's policy and driver surface.
+        """
+
+        platform = str(getattr(request, "platform", "") or "").strip().lower()
+        builder = {
+            PlatformFamily.IOS.value: build_ios_profile,
+            PlatformFamily.MACOS.value: build_macos_profile,
+        }.get(platform)
+        if builder is None:
+            raise ProfileBuildError(
+                "unknown_platform",
+                f"profile 'uvc_hid' has no builder for {platform!r}",
+                profile_id="uvc_hid",
+            )
+        return builder(runtime, request, registry)
+
     registry.register_profile(
         DeviceProfile(
             profile_id="android.app",
@@ -351,18 +372,18 @@ def builtin_registry(runtime: Any | None = None) -> AdapterRegistry:
     )
     registry.register_profile(
         DeviceProfile(
-            # One topology, one target family today: the macOS rig is the only one with
-            # real hardware evidence (BASELINE §16). Windows/Linux reuse the builder once
-            # the composition root can produce their requests.
+            # The topology profile: a capture card in, a HID board out. It serves every
+            # family the rig is physically wired to; ``ios.uvc_hid`` stays as the
+            # more specific alias an iOS request still selects first (ADR-016 §7).
             profile_id="uvc_hid",
-            scope=frozenset({PlatformFamily.MACOS}),
+            scope=frozenset({PlatformFamily.IOS, PlatformFamily.MACOS}),
             required_capabilities=(CapabilityId.FRAME_CAPTURE,),
             any_of_capabilities=(
                 CapabilityId.POINTER_RELATIVE,
                 CapabilityId.POINTER_ABSOLUTE,
             ),
             adapter_ids=("uvc.capture", "esp32_hid", "serial.command"),
-            build=lambda request, registry: build_macos_profile(runtime, request, registry),
+            build=build_uvc_hid_topology,
         )
     )
     registry.register_profile(
