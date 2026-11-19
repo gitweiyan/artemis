@@ -656,3 +656,17 @@ def test_home_chord_sends_cmd_h(esp32):
     control, recorder = esp32()
     control.home_chord()
     assert recorder.lines == ["keymod 8 11\n"]
+
+
+def test_an_uppercase_letter_is_typed_with_shift(esp32):
+    """``manage_app("Settings")`` failed live 2026-11-19: 'S' had no mapping.
+
+    The firmware's ``type`` command maps lowercase, digits and space only; a HID
+    keyboard still types an uppercase letter with shift + the lowercase key, so
+    refusing the character was the host's limitation, not the board's.
+    """
+    control, recorder = esp32()
+
+    control.type_text("Settings")
+
+    assert recorder.lines == ["keymod 2 22\n", "type ettings\n"]

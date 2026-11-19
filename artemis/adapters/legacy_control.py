@@ -274,6 +274,10 @@ KEY_MODIFIERS: dict[str, int] = {
     "gui": 8,
 }
 
+#: Left shift: ``keymod 2 <usage>`` types the uppercase form of a letter or the shifted
+#: symbol above a key (the punctuation table below already uses it).
+SHIFT_MODIFIER = 2
+
 #: Plain characters the firmware's ``type`` command maps (letters, digits, space).
 TYPE_USAGE: dict[str, int] = {
     **{ch: 4 + index for index, ch in enumerate("abcdefghijklmnopqrstuvwxyz")},
@@ -615,6 +619,10 @@ class Esp32HidControl(Control):
                 continue
             flush()
             punct = TYPE_PUNCT.get(char)
+            if punct is None and char.isascii() and char.isupper():
+                # A HID keyboard types an uppercase letter as shift + its lowercase key;
+                # the firmware's ``type`` only knows the lowercase form.
+                punct = (SHIFT_MODIFIER, TYPE_USAGE[char.lower()])
             if punct is None:
                 raise ValueError(
                     f"the board cannot type {char!r}; refusing to send a half-typed string"

@@ -45,6 +45,10 @@ def _isolate_host_resource_leases(monkeypatch):
     # while the service was up). Tests that need a URL set it themselves.
     monkeypatch.setenv("ARTEMIS_IOS_LOCATE_URL", "off")
     monkeypatch.setenv("ARTEMIS_LOCATE_URL", "off")
+    # A rig profile builder publishes this process-global knob when it is unset
+    # (iOS/macOS: one frame costs ~1 s). Left behind, it silently relaxes the
+    # freshness gate every later test reads.
+    monkeypatch.delenv("ARTEMIS_FLASH_MAX_OBSERVATION_AGE_S", raising=False)
 
 
 @pytest.fixture

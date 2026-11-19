@@ -237,3 +237,24 @@ def test_camera_helper_reads_both_names():
     assert camera_available_from_env({"ARTEMIS_CAMERA": "1"}) is True
     assert camera_available_from_env({"ARTEMIS_IOS_CAMERA": "1"}) is True
     assert camera_available_from_env({}) is False
+
+
+def test_the_observation_budget_matches_the_rigs_capture_cost():
+    """~1 s per frame plus a multi-second LLM turn does not fit the 5 s default.
+
+    Measured 2026-11-19 on the live rig: 4 of 21 steps were refused as ``stale_frame``
+    before the budget was raised, exactly as on the macOS rig (2026-11-17: 5.2 s).
+    """
+
+    config = IosRuntimeConfig.from_env({"ARTEMIS_ESP32_PORT": "/dev/fake"})
+    assert config.max_observation_age_s == 30.0
+
+    raised = IosRuntimeConfig.from_env(
+        {"ARTEMIS_ESP32_PORT": "/dev/fake", "ARTEMIS_IOS_MAX_OBSERVATION_AGE_S": "45"}
+    )
+    assert raised.max_observation_age_s == 45.0
+
+    with pytest.raises(IosConfigError):
+        IosRuntimeConfig.from_env(
+            {"ARTEMIS_ESP32_PORT": "/dev/fake", "ARTEMIS_IOS_MAX_OBSERVATION_AGE_S": "0"}
+        )

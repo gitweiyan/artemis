@@ -49,6 +49,10 @@ ENV_SCREEN_SIZE = "ARTEMIS_IOS_SCREEN_SIZE"
 ENV_POINTER_GAIN = "ARTEMIS_IOS_POINTER_GAIN"
 ENV_OCR = "ARTEMIS_IOS_OCR"
 ENV_CAPTURE = "ARTEMIS_IOS_CAPTURE"
+#: A click is dispatched against a frame this old at most. One frame costs ~1 s on this
+#: card and the LLM turn adds seconds, so the 5 s default refuses every action
+#: (measured 2026-11-19: 4 of 21 steps came back ``stale_frame``).
+ENV_MAX_OBSERVATION_AGE = "ARTEMIS_IOS_MAX_OBSERVATION_AGE_S"
 #: Neutral names for the same settings (the legacy IOS_ spellings still work).
 ENV_UVC_HID_SCREEN_SIZE = "ARTEMIS_UVC_HID_SCREEN_SIZE"
 ENV_UVC_HID_POINTER_GAIN = "ARTEMIS_UVC_HID_POINTER_GAIN"
@@ -173,6 +177,19 @@ def camera_available_from_env(env: Mapping[str, str] | None = None) -> bool:
     return bool(_env(env, ENV_CAMERA) or _env(env, ENV_IOS_CAMERA))
 
 
+def _seconds(env: Mapping[str, str], name: str, default: float) -> float:
+    raw = _env(env, name)
+    if raw is None:
+        return default
+    try:
+        value = float(raw)
+    except ValueError as exc:
+        raise IosConfigError(f"{name} must be a number of seconds, got {raw!r}") from exc
+    if value <= 0:
+        raise IosConfigError(f"{name} must be positive, got {raw!r}")
+    return value
+
+
 def _crop(env: Mapping[str, str]) -> tuple[int, int, int, int]:
     raw = _ints(env, ENV_UVC_CROP, 4)
     if raw is None:
@@ -227,6 +244,8 @@ class IosRuntimeConfig:
     #: AVFoundation session returned the *same* frame forever while one-shot grabs
     #: stayed live (measured 2026-10-21), so per-frame is the honest default.
     capture_mode: str = "frame"
+    #: The freshness budget a click is checked against (see ENV_MAX_OBSERVATION_AGE).
+    max_observation_age_s: float = 30.0
     #: The cropped capture size a skill's coordinates are expressed in.
     frame_size: tuple[int, int] = field(init=False)
 
@@ -277,6 +296,7 @@ class IosRuntimeConfig:
             pointer_gain=gain,
             enable_ocr=_flag_dual(env, ENV_UVC_HID_OCR, ENV_OCR, True),
             capture_mode=mode,
+            max_observation_age_s=_seconds(env, ENV_MAX_OBSERVATION_AGE, 30.0),
         )
 
     def describe(self) -> str:
