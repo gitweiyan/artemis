@@ -592,3 +592,60 @@ def test_release_all_releases_held_keys_and_the_mouse_button(esp32):
     assert recorder.lines == ["kup 4\n", "kup 40\n", "mup\n"]
     assert control._pressed_keys == set()
     assert control._mouse_down is False
+
+
+def test_url_punctuation_is_typed_by_usage_not_dropped(esp32):
+    """`type` maps letters/digits/space only; a URL used to lose `:` and `/` silently."""
+    control, recorder = esp32()
+    control.type_text("a/b:c")
+    assert recorder.lines == [
+        "type a\n",
+        "key 56\n",          # '/'
+        "type b\n",
+        "keymod 2 51\n",     # Shift+';' = ':'
+        "type c\n",
+    ]
+
+
+def test_an_unmappable_character_refuses_the_whole_line(esp32):
+    control, recorder = esp32()
+    with pytest.raises(ValueError, match="cannot type"):
+        control.type_text("ok…")
+    # the plain part before the bad character may already be sent; nothing after it is
+    assert "ok" in "".join(recorder.lines)
+
+
+def test_desktop_shortcuts_are_available_as_cmd_plus_key(esp32):
+    """macOS is driven with Cmd+L / Cmd+T / Cmd+N — not with iOS key names."""
+    control, recorder = esp32()
+
+    control.press_named_key("cmd+l")
+    control.press_named_key("cmd+t")
+    control.press_named_key("cmd+enter")
+
+    assert recorder.lines == ["keymod 8 15\n", "keymod 8 23\n", "keymod 8 40\n"]
+
+
+def test_an_unknown_cmd_shortcut_is_refused(esp32):
+    control, recorder = esp32()
+    with pytest.raises(ValueError, match="unsupported shortcut"):
+        control.press_named_key("cmd+f13")
+    assert recorder.lines == []
+
+
+def test_modifier_shortcuts_cover_control_and_combinations(esp32):
+    """Switching the input source is Ctrl+Space; macOS screenshots are Shift+Cmd+4."""
+    control, recorder = esp32()
+
+    control.press_named_key("ctrl+space")
+    control.press_named_key("ctrl+opt+space")
+    control.press_named_key("shift+cmd+4")
+
+    assert recorder.lines == ["keymod 1 44\n", "keymod 5 44\n", "keymod 10 33\n"]
+
+
+def test_an_unknown_modifier_is_refused(esp32):
+    control, recorder = esp32()
+    with pytest.raises(ValueError, match="unsupported modifier"):
+        control.press_named_key("hyper+a")
+    assert recorder.lines == []

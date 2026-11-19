@@ -261,6 +261,64 @@ def write_line(fd: int, data: bytes, *, write=None) -> None:
         view = view[written:]
 
 
+#: HID modifier bits for ``<modifier>+<key>`` shortcut names.
+KEY_MODIFIERS: dict[str, int] = {
+    "ctrl": 1,
+    "control": 1,
+    "shift": 2,
+    "alt": 4,
+    "opt": 4,
+    "option": 4,
+    "cmd": 8,
+    "command": 8,
+    "gui": 8,
+}
+
+#: Plain characters the firmware's ``type`` command maps (letters, digits, space).
+TYPE_USAGE: dict[str, int] = {
+    **{ch: 4 + index for index, ch in enumerate("abcdefghijklmnopqrstuvwxyz")},
+    **{str(digit): 30 + index for index, digit in enumerate("1234567890")},
+    " ": 44,
+}
+
+#: Punctuation as ``(modifier, usage)``; ``type`` drops these silently, so a URL typed
+#: with it used to arrive as "httpsflightsctripcom…" (measured 2026-11-17).
+TYPE_PUNCT: dict[str, tuple[int, int]] = {
+    "/": (0, 56),
+    ".": (0, 55),
+    "-": (0, 45),
+    "=": (0, 46),
+    ",": (0, 54),
+    "'": (0, 52),
+    ";": (0, 51),
+    "[": (0, 47),
+    "]": (0, 48),
+    "\\": (0, 49),
+    "`": (0, 53),
+    ":": (2, 51),
+    "?": (2, 56),
+    "_": (2, 45),
+    "+": (2, 46),
+    "!": (2, 30),
+    "@": (2, 31),
+    "#": (2, 32),
+    "$": (2, 33),
+    "%": (2, 34),
+    "^": (2, 35),
+    "&": (2, 36),
+    "*": (2, 37),
+    "(": (2, 38),
+    ")": (2, 39),
+    "~": (2, 53),
+    '"': (2, 52),
+    "<": (2, 54),
+    ">": (2, 55),
+    "{": (2, 47),
+    "}": (2, 48),
+    "|": (2, 49),
+}
+
+
 class Esp32HidControl(Control):
     """Tap/swipe through an ESP32-S3 acting as a USB HID touchscreen for the phone.
 
@@ -528,14 +586,42 @@ class Esp32HidControl(Control):
             if index:
                 self._send(f"key {KEY_ENTER}")
             if line:
-                line = to_ascii_input(line)
-                if not line.isascii():
-                    raise ValueError(f"the board types ASCII only: {line!r}")
-                # "type " + text + newline must fit the firmware's 126-byte line.
-                chunk_size = MAX_ESP32_LINE - len("type \n")
-                for start in range(0, len(line), chunk_size):
-                    self._send(f"type {line[start : start + chunk_size]}")
+                self._type_line(to_ascii_input(line))
         return (time.monotonic() - started) * 1000.0
+
+    def _type_line(self, line: str) -> None:
+        """Type one line, batching plain characters and sending punctuation by usage.
+
+        The firmware's ``type`` maps letters, digits and space only. Sending the rest
+        through ``key``/``keymod`` keeps a URL intact instead of silently losing its
+        ``:`` and ``/``; a character that has no mapping is an error, not a dropped key.
+        """
+
+        chunk: list[str] = []
+
+        def flush() -> None:
+            if not chunk:
+                return
+            text = "".join(chunk)
+            chunk.clear()
+            # "type " + text + newline must fit the firmware's line limit.
+            chunk_size = MAX_ESP32_LINE - len("type \n")
+            for start in range(0, len(text), chunk_size):
+                self._send(f"type {text[start : start + chunk_size]}")
+
+        for char in line:
+            if char in TYPE_USAGE:
+                chunk.append(char)
+                continue
+            flush()
+            punct = TYPE_PUNCT.get(char)
+            if punct is None:
+                raise ValueError(
+                    f"the board cannot type {char!r}; refusing to send a half-typed string"
+                )
+            modifier, usage = punct
+            self._send(f"key {usage}" if modifier == 0 else f"keymod {modifier} {usage}")
+        flush()
 
     def clear_text(self) -> float:
         """Clear the focused text field: Cmd+A selects all, Backspace deletes it."""
@@ -596,6 +682,27 @@ class Esp32HidControl(Control):
         pointer, its calibration and its precheck entirely.
         """
         key = str(name or "").strip().lower()
+        if "+" in key:
+            # Generic ``<modifier>+…+<key>``: desktop shortcuts (Cmd+L, Ctrl+Space,
+            # Shift+Cmd+4…) are how a desktop target is driven, and enumerating every one
+            # would rot. HID modifier bits: Ctrl=1, Shift=2, Alt=4, Cmd=8.
+            *modifier_names, rest = key.split("+")
+            rest = rest.strip()
+            modifiers = 0
+            for modifier in modifier_names:
+                bit = KEY_MODIFIERS.get(modifier.strip())
+                if bit is None:
+                    raise ValueError(f"unsupported modifier {modifier!r} in {name!r}")
+                modifiers |= bit
+            usage = self.KEY_NAMES.get(rest)
+            if usage is None and len(rest) == 1 and "a" <= rest <= "z":
+                usage = ord(rest) - ord("a") + 4
+            if usage is None and len(rest) == 1 and rest.isdigit():
+                # HID numbers: '1'..'9' are usages 30..38, '0' is 39.
+                usage = 30 + "1234567890".index(rest)
+            if usage is None:
+                raise ValueError(f"unsupported shortcut {name!r} for the HID keyboard")
+            return self._timed(f"keymod {modifiers} {usage}")
         if key == "home":
             self.ios_home()
             return 0.0
@@ -661,6 +768,16 @@ class Esp32HidControl(Control):
             remaining_x -= step_x
             remaining_y -= step_y
         return (time.monotonic() - started) * 1000.0
+
+    def mouse_wheel(self, delta: int) -> float:
+        """Scroll the content by ``delta`` wheel ticks (positive = away from the user).
+
+        A desktop scrolls with the wheel; a dragged button selects text instead
+        (measured 2026-11-18 on macOS: ``mswipe`` highlighted page content). The
+        firmware splits |delta| > 127 into reports, so the caller may pass a whole
+        gesture's worth of ticks.
+        """
+        return self._timed(f"wheel {int(delta)}")
 
     def mouse_move_abs(self, x: int, y: int) -> float:
         """Move the pointer to an absolute position, normalized 0..1000.

@@ -48,17 +48,29 @@ class HidControlSink:
     pixels, and every unit test that drives the controller directly).
     """
 
-    capabilities = CapabilitySet(
-        supports_relative_pointer=True,
-        requires_pointer_precheck=True,
-        supports_text_input=True,
-    )
-
     def __init__(self, session, controller, *, geometry=None):
         self.session = session
         self.controller = controller
         self.geometry = geometry
         self._control = session.control
+
+    @property
+    def capabilities(self) -> CapabilitySet:
+        """What this sink offers *right now* (ADR-016 §4.4).
+
+        A pointer precheck is only owed when a click has to be aimed by closing a
+        feedback loop. A firmware with an absolute report places the pointer
+        deterministically (``amove``/``aclick``), so nothing has to be verified before
+        the click — the click's own screen diff is the evidence.
+        """
+
+        return CapabilitySet(
+            supports_relative_pointer=True,
+            requires_pointer_precheck=not bool(
+                getattr(self.controller, "absolute_ready", False)
+            ),
+            supports_text_input=True,
+        )
 
     def _frame_point(self, x: int, y: int) -> tuple[int, int]:
         """Device pixels -> capture-frame pixels (identity when no geometry is known)."""
@@ -219,6 +231,33 @@ class HidControlSink:
         except (OSError, RuntimeError, ValueError, AttributeError) as exc:
             return ActionResult(False, "swipe", "swipe_failed", str(exc))
         return ActionResult(True, "swipe")
+
+    async def move_abs(self, nx: int, ny: int) -> ActionResult:
+        """Place the pointer at a normalized (0..1000) point without clicking.
+
+        A wheel event scrolls the window **under the pointer**, so scrolling has to
+        say where it happens; the firmware's absolute collection places it in one
+        report (ADR-018).
+        """
+        send = getattr(self._control, "mouse_move_abs", None)
+        if not callable(send):
+            return ActionResult(False, "move_abs", "unsupported", "this control has no absolute move")
+        try:
+            await asyncio.to_thread(send, int(nx), int(ny))
+        except (OSError, RuntimeError, ValueError, AttributeError) as exc:
+            return ActionResult(False, "move_abs", "move_failed", str(exc))
+        return ActionResult(True, "move_abs")
+
+    async def wheel(self, ticks: int) -> ActionResult:
+        """Scroll content by ``ticks`` wheel steps (desktop scrolling, ADR-018)."""
+        send = getattr(self._control, "mouse_wheel", None)
+        if not callable(send):
+            return ActionResult(False, "wheel", "unsupported", "this control has no wheel")
+        try:
+            await asyncio.to_thread(send, int(ticks))
+        except (OSError, RuntimeError, ValueError, AttributeError) as exc:
+            return ActionResult(False, "wheel", "wheel_failed", str(exc))
+        return ActionResult(True, "wheel")
 
     async def input_text(self, text: str) -> ActionResult:
         await asyncio.to_thread(self._control.type_text, text)

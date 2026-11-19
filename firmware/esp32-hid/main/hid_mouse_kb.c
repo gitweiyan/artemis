@@ -76,6 +76,35 @@ bool hid_mouse_move(int dx, int dy)
     return hid_mouse_move_with_buttons(dx, dy, 0);
 }
 
+// Vertical wheel: one HID report per tick.
+//
+// Measured on macOS 2026-11-18: a single report's magnitude is ignored (1, 10, 20
+// all moved the page ~4 px), while separate reports accumulate (~11 px each). So the
+// delta is a *tick count*: send |delta| reports of +/-1, paced by MOUSE_GAP_MS.
+// Sending 127 in one report also made 128 (127+1) explode to 2-3 pages through the
+// host's wheel acceleration, which is why the value never goes above 1.
+bool hid_mouse_wheel(int delta)
+{
+    if (delta == 0) {
+        return true;
+    }
+    int step = delta > 0 ? 1 : -1;
+    int ticks = delta > 0 ? delta : -delta;
+    if (ticks > 1000) {
+        ticks = 1000;
+    }
+    for (int i = 0; i < ticks; i++) {
+        if (!wait_mouse_ready()) {
+            return false;
+        }
+        if (!tud_hid_n_mouse_report(HID_ITF_MOUSE, HID_REPORT_ID_MOUSE, 0, 0, 0, (int8_t) step, 0)) {
+            return false;
+        }
+        vTaskDelay(pdMS_TO_TICKS(MOUSE_GAP_MS));
+    }
+    return true;
+}
+
 bool hid_mouse_home(void)
 {
     for (int i = 0; i < MOUSE_HOME_STEPS; i++) {

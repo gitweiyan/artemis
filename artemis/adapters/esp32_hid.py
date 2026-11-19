@@ -47,6 +47,10 @@ class Esp32HidAdapter:
         ny = max(0, min(1000, round(float(y))))
         self._send(f"amove {nx} {ny}")
 
+    def wheel(self, delta: int) -> None:
+        """Scroll the content by ``delta`` wheel ticks (desktop scrolling, ADR-018)."""
+        self._send(f"wheel {int(delta)}")
+
     def click(self) -> None:
         self._send("click")
 

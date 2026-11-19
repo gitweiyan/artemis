@@ -59,6 +59,7 @@ static void print_help(void)
     printf("Commands (iOS build: keyboard + mouse; touchscreen disabled):\n");
 #endif
     printf("  mswipe <dx> <dy> [ms]          # mouse: press, move, release (iOS swipe/drag)\n"
+           "  wheel      <ticks>             # mouse: wheel scroll, one report per tick\n"
            "  home                           # mouse: slam pointer to top-left\n"
            "  move       <dx> <dy>          # mouse: relative cursor move\n"
            "  amove      <x> <y>            # mouse: absolute pointer (normalized 0..1000)\n"
@@ -113,6 +114,7 @@ static void handle_line(char *line)
     if (strcmp(cmd, "move") == 0 || strcmp(cmd, "home") == 0 ||
         strcmp(cmd, "click") == 0 || strcmp(cmd, "mdown") == 0 ||
         strcmp(cmd, "mup") == 0 || strcmp(cmd, "mswipe") == 0 ||
+        strcmp(cmd, "wheel") == 0 ||
         strcmp(cmd, "amove") == 0 || strcmp(cmd, "aclick") == 0 ||
         strcmp(cmd, "key") == 0 || strcmp(cmd, "keymod") == 0 ||
         strcmp(cmd, "kdown") == 0 || strcmp(cmd, "kup") == 0 ||
@@ -225,6 +227,15 @@ static void handle_line(char *line)
             }
         } else {
             printf("usage: move <dx> <dy> (each -10000..10000)\n");
+        }
+    } else if (strcmp(cmd, "wheel") == 0) {
+        if (sscanf(line, "%*s %d", &a) == 1 && a >= -1000 && a <= 1000) {
+            printf("[cmd] wheel %d\n", a);
+            if (!hid_mouse_wheel(a)) {
+                printf("ERR mouse not ready\n");
+            }
+        } else {
+            printf("usage: wheel <ticks> (-1000..1000, + = down the page)\n");
         }
     } else if (strcmp(cmd, "mswipe") == 0) {
         int parsed = sscanf(line, "%*s %d %d %d", &a, &b, &c);

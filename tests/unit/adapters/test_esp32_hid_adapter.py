@@ -82,3 +82,13 @@ def test_preflight_returns_the_bridge_info():
     assert info.mode == "ios"
     assert info.mouse is True
     assert transport.writes == ["usb"]
+
+
+def test_wheel_sends_one_paced_scroll_command():
+    """ADR-018: a desktop scrolls with the wheel, not with a dragged button."""
+
+    adapter, transport = _adapter()
+
+    adapter.wheel(-3)
+
+    assert transport.writes == ["wheel -3"]
