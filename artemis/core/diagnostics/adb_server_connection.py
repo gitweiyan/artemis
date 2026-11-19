@@ -38,8 +38,8 @@ from third_party.mobile_use.utils.logger import get_logger
 
 logger = get_logger(__name__)
 
-AdbServerEndpoint = AdbEndpoint
-InvalidAdbServerEndpoint = InvalidAdbEndpoint
+AdbServerEndpoint = AdbEndpoint  # alias: diagnostics-facing name
+InvalidAdbServerEndpoint = InvalidAdbEndpoint  # alias: diagnostics-facing name
 
 
 class AdbServerConnectionManager:

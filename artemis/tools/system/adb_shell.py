@@ -20,7 +20,7 @@ from artemis.tools.command_tool import (
 )
 
 # Backward-compatibility alias
-AdbShellArgs = RunAdbCommandArgs
+AdbShellArgs = RunAdbCommandArgs  # alias: tool schema name
 
 __all__ = [
     "RunAdbCommandArgs",

@@ -24,7 +24,7 @@ from artemis.drivers.types import (
 )
 
 # Aliases for backward compatibility
-SwipeStartEndCoordinatesRequest = SwipeRequest
+SwipeStartEndCoordinatesRequest = SwipeRequest  # alias: legacy controller request name
 
 __all__ = [
     "Bounds",

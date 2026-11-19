@@ -15,7 +15,7 @@ from artemis.devices.composition import (
 )
 
 #: Backwards-compatible name for the pre-selection request.
-DeviceProfile = CompositionRequest
+DeviceProfile = CompositionRequest  # deprecated: pre-ADR-005 name (ADR-005)
 
 __all__ = [
     "CAPTURE_MODES",

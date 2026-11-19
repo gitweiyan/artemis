@@ -1,0 +1,9 @@
+{
+  "artemis/actions/service.py": 1,
+  "artemis/agents/validator/precondition_pixel.py": 1,
+  "artemis/agents/validator/precondition_xml.py": 7,
+  "artemis/agents/validator/validator.py": 2,
+  "artemis/devices/registry.py": 2,
+  "artemis/devices/session.py": 6,
+  "artemis/mcp/action_port.py": 1
+}

@@ -14,7 +14,22 @@
     "artemis/agents/explorer/native_runner.py",
     "artemis/agents/explorer/perception_tools.py",
     "mcp_server/utils/device_utils.py",
-    "packages/artemis-client/src/artemis_client"
+    "packages/artemis-client/src/artemis_client",
+    "artemis/actions/service.py",
+    "artemis/actions/session.py",
+    "artemis/actions/names.py",
+    "artemis/actions/results.py",
+    "artemis/agents/validator/action_execution.py",
+    "artemis/agents/validator/execution_loop.py",
+    "artemis/agents/validator/precondition_xml.py",
+    "artemis/agents/validator/validator.py",
+    "artemis/mcp/action_port.py",
+    "artemis/mcp/action_transport.py",
+    "artemis/devices/session.py",
+    "artemis/devices/composition.py",
+    "artemis/devices/registry.py"
   ],
-  "exclude": [".venv/**"]
+  "exclude": [
+    ".venv/**"
+  ]
 }

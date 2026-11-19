@@ -95,7 +95,7 @@ format: ## Format code
 
 typecheck: ## Run type checking
 	@echo "🔍 Running type checks..."
-	@uv run pyright --project pyright-core.json
+	@uv run python scripts/pyright_ratchet.py
 
 quality-ratchet: ## Prevent broad exception and type-ignore debt from increasing
 	@uv run python scripts/quality_ratchet.py

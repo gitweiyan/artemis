@@ -68,7 +68,7 @@ from third_party.mobile_use.utils.logger import get_logger
 logger = get_logger(__name__)
 
 # Kept for callers that imported these from here.
-DEFAULT_PORT = DEVICE_PORT
+DEFAULT_PORT = DEVICE_PORT  # alias: historical name, kept for module callers
 TOKEN_HEADER = "X-Artemis-Token"
 __all__ = [
     "AccessibilityClient",
