@@ -3,8 +3,23 @@ from types import SimpleNamespace
 
 import asyncio
 from PIL import Image
+import pytest
 
 from artemis.devices.ios_uvc import build_ios_uvc_session
+
+
+@pytest.fixture(autouse=True)
+def _no_locator_warmup(monkeypatch):
+    """Never load the real grounding model from a unit test.
+
+    Sessions built here may carry a locator URL on purpose; warming it up would make the
+    suite depend on whether the developer has that service running (2026-11-17).
+    """
+
+    monkeypatch.setattr(
+        "artemis.perception.locate_anything.warm_up_locate_anything",
+        lambda *args, **kwargs: None,
+    )
 
 
 class Capture:
@@ -149,7 +164,10 @@ def test_the_ios_session_trusts_only_the_blue_ring(monkeypatch):
     session = build_ios_uvc_session(Capture(), Control())
     detector = session.control[0].controller.detector
 
-    assert [type(item) for item in detector.detectors] == [BluePointerDetector]
+    # Each detector is tagged with the pointer form it serves (ADR-016 §4.4), so the
+    # chain is [ring] behind one wrapper, not a bare class list.
+    assert [type(item.detector) for item in detector.detectors] == [BluePointerDetector]
+    assert [item.variant_id for item in detector.detectors] == ["ring"]
 
 
 def test_the_locate_anything_service_is_the_first_pointer_locator(monkeypatch):
@@ -160,7 +178,11 @@ def test_the_locate_anything_service_is_the_first_pointer_locator(monkeypatch):
     session = build_ios_uvc_session(Capture(), Control())
     detectors = session.control[0].controller.detector.detectors
 
-    assert [type(item) for item in detectors] == [LocateAnythingDetector, BluePointerDetector]
+    assert [type(item.detector) for item in detectors] == [
+        LocateAnythingDetector,
+        BluePointerDetector,
+    ]
+    assert [item.variant_id for item in detectors] == ["ring", "ring"]
 
 
 def test_the_locate_service_is_the_first_target_locator(monkeypatch):

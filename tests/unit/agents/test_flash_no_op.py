@@ -142,3 +142,25 @@ def test_a_high_crop_change_is_a_real_reaction():
     verdict = _observe(tracker, metrics={"crop_change": 0.53}, unchanged=None)
 
     assert verdict.is_no_op is False
+
+
+def test_a_measured_target_change_beats_a_coarse_screen_hash():
+    """An 8x8 dHash cannot see a corner menu; crop_change=0.33 is proof it opened."""
+    tracker = NoOpTracker()
+
+    verdict = tracker.observe(
+        "click", status="success", unchanged=True, metrics={"crop_change": 0.33}
+    )
+
+    assert verdict.is_no_op is False
+    assert tracker.consecutive == 0
+
+
+def test_a_pointer_sized_change_inside_the_crop_is_not_enough():
+    tracker = NoOpTracker()
+
+    verdict = tracker.observe(
+        "click", status="success", unchanged=True, metrics={"crop_change": 0.001}
+    )
+
+    assert verdict.is_no_op is True

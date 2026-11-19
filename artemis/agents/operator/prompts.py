@@ -39,7 +39,11 @@ logger = get_logger(__name__)
 
 
 from artemis.agents.ios_shortcuts import append_ios_shortcuts
-from artemis.agents.prompt_assembly import render_tool_enum, resolve_available
+from artemis.agents.prompt_assembly import (
+    platform_prompt_vars,
+    render_tool_enum,
+    resolve_available,
+)
 from artemis.actions.specs import OPERATOR_SHELL_ORDER
 
 
@@ -80,7 +84,7 @@ _PRE_DECISION_ALL_TOOLS = (
 # The two device-action enumeration slots in operator.json (identical in both
 # templates), in their historical orders. The physical order is the canonical
 # manifest's shell-binding order; the turn-ending order is a prompt property.
-_PHYSICAL_ACTIONS_ORDER = OPERATOR_SHELL_ORDER
+_PHYSICAL_ACTIONS_ORDER = OPERATOR_SHELL_ORDER  # alias: local prompt-tooling name
 _TURN_ENDING_ORDER = (
     "click",
     "swipe",
@@ -325,6 +329,7 @@ def render_transcript_static_system(
         transcript_history=True,
         max_burst_actions=_max_burst_actions_for_prompt(),
         max_tool_calls=OPERATOR_MAX_TOOL_ITERATIONS,
+        **platform_prompt_vars(ctx),
         **_grammar_render_context(ctx),
     )
     return append_ios_shortcuts(rendered, ctx)
@@ -360,6 +365,7 @@ class TemplatePromptComponent(PromptComponent):
         plan_and_history = kwargs.get("plan_and_history", "No plan or history yet.")
 
         full_prompt = Template(prompt_template).render(
+            **platform_prompt_vars(ctx),
             initial_goal=state.initial_goal,
             subgoals_status="",
             plan_and_history=plan_and_history,

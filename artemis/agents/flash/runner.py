@@ -39,9 +39,10 @@ active window until its turn is chunked, whose user lines then carry it on.
 
 import asyncio
 import base64
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import time
@@ -55,6 +56,7 @@ from langchain_core.messages import (
     ToolMessage,
 )
 
+from artemis.agents.prompt_assembly import platform_prompt_vars
 from artemis.agents.flash.no_op import (
     SAME_SCREEN_MAX_DHASH_DISTANCE,
     NoOpTracker,
@@ -153,6 +155,17 @@ class _TurnRecord:
         return None
 
 
+
+#: ``0``/``off`` turns the Flash step summarizer off for this process (one LLM call per
+#: step). Unset keeps the configured behaviour.
+ENV_STEP_SUMMARIZER = "ARTEMIS_FLASH_STEP_SUMMARIZER"
+
+
+def _step_summarizer_enabled() -> bool:
+    raw = str(os.environ.get(ENV_STEP_SUMMARIZER) or "").strip().lower()
+    return raw not in {"0", "false", "off", "no", "disabled"}
+
+
 class FlashRunner:
     """Reactive, ultra-fast agent execution loop supporting all VLM providers."""
 
@@ -166,6 +179,10 @@ class FlashRunner:
             self.memory_runtime_cfg = cfg.memory.runtime
             self.transcript_cfg = cfg.memory.transcript
             self.chunking_cfg = cfg.memory.chunking
+            if not _step_summarizer_enabled():
+                # A per-turn LLM call is the largest single cost of a slow rig: measured
+                # 2026-11-18, macOS turns were ~17 s with it and ~7 s without.
+                self.step_summarizer_cfg = replace(self.step_summarizer_cfg, enabled=False)
         except Exception:
             self.max_turns = max_turns if max_turns is not None else 0
             self.step_summarizer_cfg = StepSummarizerConfig()
@@ -357,7 +374,11 @@ class FlashRunner:
         prompt_path = Path(__file__).parent / "flash_runner.md"
         prompt_template = prompt_path.read_text(encoding="utf-8")
         available_tools = frozenset(t.name for t in tools_declaration)
-        rendered = Template(prompt_template).render(goal=self.goal, available_tools=available_tools)
+        rendered = Template(prompt_template).render(
+            goal=self.goal,
+            available_tools=available_tools,
+            **platform_prompt_vars(self.ctx),
+        )
         return append_ios_shortcuts(rendered, self.ctx)
 
     # ------------------------------------------------------------------

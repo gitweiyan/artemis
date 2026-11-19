@@ -89,6 +89,7 @@ class PointerSession:
         gain: tuple[float, float] = (1.4, 1.4),
         home_settle_s: float = 0.8,
         home_screen: bool = True,
+        anchor_on_connect: bool = True,
     ):
         if gain[0] <= 0 or gain[1] <= 0:
             raise ValueError("gain must be positive")
@@ -104,6 +105,12 @@ class PointerSession:
         #: absolute-pointer requirement. A non-iOS HID target can already be on
         #: the screen it wants to control and must not have its app hidden.
         self.home_screen = bool(home_screen)
+        #: Whether connecting may move the pointer to the top-left. A rig that places the
+        #: pointer with an absolute report does not need an anchor, and the anchor itself
+        #: changes the visible screen — which the tap loop reports as ``screen_changed``
+        #: and refuses (measured 2026-11-17: the first macOS click after connect always
+        #: refused for this reason).
+        self.anchor_on_connect = bool(anchor_on_connect)
 
     @property
     def position(self) -> tuple[float, float]:
@@ -119,10 +126,16 @@ class PointerSession:
                 time.sleep(self.home_settle_s)
 
     def connect(self) -> None:
-        """Preflight, return to iOS Home, then re-anchor the pointer to the top-left."""
+        """Preflight, return to Home when the policy asks, then anchor the pointer."""
         self.control.preflight()
         self.ensure_home_screen()
-        self.home()
+        if self.anchor_on_connect:
+            self.home()
+        else:
+            # Absolute rigs carry the position in every report: no anchor report, so the
+            # screen the caller just observed stays the screen the click lands on.
+            self._x = 0.0
+            self._y = 0.0
         self.connected = True
 
     def home(self) -> None:

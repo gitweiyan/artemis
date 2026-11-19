@@ -199,6 +199,12 @@ class IOSPlatformExtension(PlatformExtension):
                 guidance_id="ios.keyboard",
                 sections=(_IOS_PROMPT_SECTION,),
             ),
+            # What the agent calls itself and the noun it uses for the target: prompt
+            # wording is Profile data, never a platform branch inside L2 (contract §2).
+            metadata={
+                "role_title": "iOS Device Operator (UVC capture + ESP32 HID)",
+                "device_noun": "phone",
+            },
         )
 
 

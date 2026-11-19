@@ -30,7 +30,7 @@ definition of "an unimplemented tool must cost the model nothing".
 
 from collections.abc import Iterable, Sequence, Set
 
-__all__ = ["gate_segment", "render_tool_enum", "resolve_available"]
+__all__ = ["gate_segment", "platform_prompt_vars", "render_tool_enum", "resolve_available"]
 
 
 def render_tool_enum(
@@ -77,3 +77,35 @@ def resolve_available(available: Iterable[str] | None, full_set: Set[str]) -> Se
     if available is None:
         return full_set
     return frozenset(available)
+
+
+#: What a target family calls itself and the noun it uses for the device. A Profile
+#: supplies both through ``PlatformExtension.metadata``; L2 never branches on a platform
+#: name (contract §2), so an absent extension simply gets the neutral wording.
+DEFAULT_ROLE_TITLE = "Device Operator"
+DEFAULT_DEVICE_NOUN = "device"
+
+
+def platform_prompt_vars(ctx) -> dict[str, object]:
+    """Prompt variables that describe the target family, as data.
+
+    ``role_title``/``device_noun`` come from the Profile's extension metadata;
+    ``has_ui_tree`` comes from the live capability view, so a target without an
+    accessibility tree is never told to "prefer the element index".
+    """
+
+    from artemis.core.platform_extension import extension_from_context
+
+    extension = extension_from_context(ctx) if ctx is not None else None
+    metadata = getattr(extension, "metadata", None) or {}
+    session = getattr(ctx, "device_session", None) if ctx is not None else None
+    capabilities = getattr(session, "capabilities", None)
+    return {
+        "role_title": str(metadata.get("role_title") or DEFAULT_ROLE_TITLE),
+        "device_noun": str(metadata.get("device_noun") or DEFAULT_DEVICE_NOUN),
+        # No session at all is the legacy path: keep the element list rather than
+        # silently changing the prompt for callers that never had one.
+        "has_ui_tree": True
+        if capabilities is None
+        else bool(getattr(capabilities, "supports_ui_tree", False)),
+    }

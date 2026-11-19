@@ -163,12 +163,23 @@ class NoOpTracker:
         # when a buggy actuator once reported it as success.
         if status != "success":
             return True, "action_failed"
+        crop = metrics.get("crop_change") if isinstance(metrics, dict) else None
+        # A measured change *inside the target region* beats the whole-frame hash: an
+        # 8x8 dHash cannot see a menu opening in a corner (measured 2026-11-18: a click
+        # that opened the input-source menu reported crop_change=0.33 while the dHash
+        # distance stayed within the "same screen" bound, and the guard aborted a
+        # working run).
+        if (
+            isinstance(crop, (int, float))
+            and not isinstance(crop, bool)
+            and crop >= self.min_crop_change
+        ):
+            return False, ""
         if unchanged is True:
             return True, "screen_unchanged"
         # crop_change is a *target-region* signal only: a sheet may open away
         # from the target (verify_effect's OR rule). Use it as a no-op only when
         # the whole-frame hash is unavailable and never against a changed frame.
-        crop = metrics.get("crop_change") if isinstance(metrics, dict) else None
         if (
             isinstance(crop, (int, float))
             and not isinstance(crop, bool)
