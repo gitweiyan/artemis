@@ -56,6 +56,8 @@ class DevicePlatform(StrEnum):
 
     ANDROID = "android"
     IOS = "ios"
+    #: A desktop target reached over HDMI capture + a HID board (ADR-016), not ADB.
+    MACOS = "macos"
 
 
 class DeviceContext(BaseModel):

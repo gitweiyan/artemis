@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from enum import StrEnum
+import os
 
 __all__ = [
     "FlashActionCost",
@@ -105,6 +106,29 @@ _POST_VERIFY = FLASH_REQUIRED_EFFECT_ACTIONS
 #: while refusing a frame that predates a splash/loading-screen transition.
 FLASH_MAX_OBSERVATION_AGE_S = 5.0
 
+#: A rig that pays ~1 s per frame (one ffmpeg per grab) plus a multi-second LLM turn can
+#: exceed 5 s before the click is dispatched; the gate then refuses every action and the
+#: run stalls on ``stale_frame`` (measured on the macOS rig 2026-11-17: 5.2 s). The default
+#: stays the safe 5 s; a slower rig raises it explicitly.
+ENV_MAX_OBSERVATION_AGE = "ARTEMIS_FLASH_MAX_OBSERVATION_AGE_S"
+
+
+def max_observation_age_s() -> float:
+    """The click freshness budget, overridable per rig (``<=0`` is a configuration error)."""
+
+    raw = str(os.environ.get(ENV_MAX_OBSERVATION_AGE) or "").strip()
+    if not raw:
+        return FLASH_MAX_OBSERVATION_AGE_S
+    try:
+        value = float(raw)
+    except ValueError as exc:
+        raise ValueError(
+            f"{ENV_MAX_OBSERVATION_AGE} must be a number of seconds, got {raw!r}"
+        ) from exc
+    if value <= 0:
+        raise ValueError(f"{ENV_MAX_OBSERVATION_AGE} must be positive, got {raw!r}")
+    return value
+
 
 def flash_action_policy(action: str, *, burst: bool = False) -> FlashActionPolicy:
     """The declared safety posture; it is evidence, not a claim of verification."""
@@ -122,7 +146,7 @@ def flash_action_policy(action: str, *, burst: bool = False) -> FlashActionPolic
         # and the dispatch gate must not disagree about what may enter a burst.
         burst_allowed=name in FLASH_BURST_ACTIONS,
         high_risk=name in FLASH_HIGH_RISK_ACTIONS,
-        max_observation_age_s=(FLASH_MAX_OBSERVATION_AGE_S if name in _SINGLE_RISK else None),
+        max_observation_age_s=(max_observation_age_s() if name in _SINGLE_RISK else None),
     )
 
 

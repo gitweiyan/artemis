@@ -53,7 +53,9 @@ def test_ios_platform_builds_the_uvc_hid_driver(monkeypatch):
     assert driver.device_id == "ios-uvc-hid"
     assert driver.capabilities.supports_ui_tree is False
     assert driver.capabilities.supports_absolute_tap is False
-    assert driver.capabilities.requires_pointer_precheck is True
+    # The board advertises the absolute collection (amove/aclick), so the click does
+    # not need a pre-click pointer check (ADR-016 §4.4).
+    assert driver.capabilities.requires_pointer_precheck is False
     assert driver.capabilities.supports_relative_pointer is True
     assert capture.called and control.called, "the session must be built from the real parts"
     control.assert_called_once_with("/dev/fake-esp32", ack_timeout_s=3.0)
@@ -115,7 +117,7 @@ def test_the_factory_logs_the_driver_and_its_capabilities(monkeypatch, caplog):
 
     logged = "\n".join(record.getMessage() for record in caplog.records)
     assert "ios-uvc-hid" in logged
-    assert "requires_pointer_precheck=True" in logged
+    assert "requires_pointer_precheck=False" in logged
     assert "supports_ui_tree=False" in logged
 
 
@@ -132,7 +134,9 @@ def test_the_driver_instance_reports_the_rigs_real_capabilities(monkeypatch):
 
     assert driver.capabilities.supports_ocr is False, "OCR is disabled for this run"
     assert driver.capabilities.supports_ui_tree is False
-    assert driver.capabilities.requires_pointer_precheck is True
+    # The board advertises the absolute collection (amove/aclick), so the click does
+    # not need a pre-click pointer check (ADR-016 §4.4).
+    assert driver.capabilities.requires_pointer_precheck is False
     # The class declaration stays the contract; instances report the session's truth.
     assert IOSUvcHidDriver.capabilities.supports_relative_pointer is True
 
@@ -257,3 +261,51 @@ def test_stream_mode_does_not_grab_a_frame_just_to_measure_the_crop(monkeypatch)
     assert not single.called, "stream mode must not build a one-shot capture"
     assert stream.called
     assert driver.session.geometry.frame_size == (449, 974)
+
+
+def test_a_board_without_the_absolute_collection_still_owes_a_precheck(monkeypatch):
+    # The old bench boards (and AirPlay/HDMI adapters) only do relative moves: there the
+    # precheck is the only thing standing between the agent and a blind click.
+    monkeypatch.setenv("ARTEMIS_ESP32_PORT", "/dev/fake-esp32")
+
+    class RelativeOnlyControl:
+        def preflight(self):
+            return {}
+
+        def mouse_home(self):
+            pass
+
+        def mouse_move(self, dx, dy):
+            pass
+
+        def mouse_click(self):
+            pass
+
+    with (
+        patch("artemis.adapters.uvc.UvcCapture"),
+        patch(
+            "artemis.adapters.esp32_control.Esp32BridgeControl",
+            return_value=RelativeOnlyControl(),
+        ),
+        patch("artemis.drivers.factory.default_ocr_engine"),
+    ):
+        driver = create_driver(_ios_ctx())
+
+    assert driver.capabilities.requires_pointer_precheck is True
+
+
+def test_the_ios_request_declares_both_pointer_channels(monkeypatch):
+    """Selection must not have to guess the firmware variant (ADR-016 §4.4).
+
+    The board exposes a relative pointer and, in builds that have it, the absolute
+    collection. Both are declared; which one is live is a runtime probe.
+    """
+
+    from artemis.core.capabilities import CapabilityId
+    from artemis.drivers.factory import _composition_request
+
+    request = _composition_request(_ios_ctx())
+
+    assert CapabilityId.POINTER_RELATIVE in request.capability_ids
+    assert CapabilityId.POINTER_ABSOLUTE in request.capability_ids
+    assert request.profile_id == "ios.uvc_hid"

@@ -29,6 +29,7 @@ from artemis.data_engine.capability_evidence import (
 )
 from artemis.devices.composition import CompositionRequest
 from artemis.devices.descriptors import (
+    build_macos_descriptor,
     build_mock_descriptor,
     capability_fields_for,
     descriptor_from_device_context,
@@ -259,6 +260,151 @@ def build_ios_profile(runtime, request, registry):
     )
 
 
+def build_macos_profile(runtime, request, registry):
+    """A macOS target behind an HDMI capture card and an ESP32 HID board (ADR-016).
+
+    Unlike the iOS builder there is no crop, no pointer gain calibration and no iOS
+    extension: the desktop is captured whole and the board places the pointer with one
+    absolute report.
+    """
+    ctx = runtime
+    if ctx is None:
+        raise ProfileBuildError(
+            "runtime_required", "macOS profile needs a runtime context", profile_id="uvc_hid"
+        )
+
+    from artemis.adapters.esp32_control import Esp32BridgeControl
+    from artemis.adapters.uvc import UvcCapture, UvcStream
+    from artemis.devices.uvc_hid import UvcHidRig, build_uvc_hid_session
+    from artemis.drivers.macos.config import MacosRuntimeConfig
+    from artemis.drivers.macos.policy import MACOS_POLICY
+    from artemis.devices.uvc_hid import ScrollModel
+    from artemis.drivers.uvc_hid import UvcHidDriver
+
+    mac = MacosRuntimeConfig.from_env()
+    if not mac.uvc_crop_explicit:
+        # The card letterboxes a 16:10 desktop into a 16:9 frame; those bars shift every
+        # normalized coordinate, so measure the content rectangle once instead of
+        # trusting a constant that a display-mode change silently invalidates.
+        from artemis.adapters.crop import DESKTOP_ASPECT_RANGE, detect_uvc_crop
+
+        measured, why = detect_uvc_crop(
+            device=mac.uvc_device,
+            size=mac.uvc_size,
+            aspect_range=DESKTOP_ASPECT_RANGE,
+        )
+        if measured is not None:
+            mac = replace(mac, uvc_crop=measured)
+            logger.info(f"UVC crop measured from a frame: {measured} ({why}); pin it with ARTEMIS_UVC_CROP")
+        else:
+            logger.warning(f"UVC crop could not be measured ({why}); capturing the full frame")
+    # The rig's own budget, unless the operator pinned the generic knobs: a 1080p capture
+    # (~1 s) plus a multi-second LLM turn cannot fit the 5 s default, and the step
+    # summarizer is the largest single per-turn cost here.
+    os.environ.setdefault("ARTEMIS_FLASH_MAX_OBSERVATION_AGE_S", f"{mac.max_observation_age_s:g}")
+    os.environ.setdefault(
+        "ARTEMIS_FLASH_STEP_SUMMARIZER", "1" if mac.step_summarizer else "0"
+    )
+    logger.info(
+        f"macOS run parameters: observation budget"
+        f" {os.environ['ARTEMIS_FLASH_MAX_OBSERVATION_AGE_S']}s,"
+        f" step summarizer={os.environ['ARTEMIS_FLASH_STEP_SUMMARIZER']}"
+    )
+    host = resolve_host_id()
+    session_id = os.environ.get("ARTEMIS_SESSION_ID") or None
+    screen_size = _descriptor_screen_size(ctx) or mac.screen_size
+    from artemis.perception.frame_bounds import frame_aspect_mismatch
+
+    if frame_aspect_mismatch(mac.frame_size, screen_size) > 0.05:
+        # A device context that still carries the card's letterboxed size would map every
+        # normalized coordinate onto the bars. The captured desktop is the truth here.
+        logger.warning(
+            f"macOS screen size {screen_size} does not match the captured frame"
+            f" {mac.frame_size}; using the frame (the action layer's grid)."
+        )
+        screen_size = mac.frame_size
+    descriptor = build_macos_descriptor(
+        device_id=str(getattr(getattr(ctx, "device", None), "device_id", None) or "macos-uvc"),
+        host_id=host,
+        screen_size=screen_size,
+        uvc_device=mac.uvc_device,
+        esp32_port=mac.esp32_port,
+        alias=device_alias(),
+    )
+    descriptor = replace(
+        descriptor,
+        fingerprint=capability_fields_for(
+            descriptor,
+            adapter_id="esp32_hid",
+            adapter_version=get_version(),
+        ),
+    )
+    leases = LeaseSet(host_id=host, description="uvc_hid", session_id=session_id)
+    if leases_enabled():
+        leases.acquire(descriptor.resource_ids)
+
+    capture = None
+    control = None
+    completed = False
+    try:
+        capture_factory = UvcStream if mac.capture_mode == "stream" else UvcCapture
+        capture = capture_factory(
+            mac.uvc_device,
+            size=mac.uvc_size,
+            framerate=30,
+            crop=mac.uvc_crop,
+            timeout_s=3.0 if mac.capture_mode == "stream" else 12.0,
+        )
+        control = Esp32BridgeControl(mac.esp32_port, ack_timeout_s=3.0)
+        session = build_uvc_hid_session(
+            capture,
+            control,
+            rig=UvcHidRig(
+                frame_size=mac.frame_size,
+                screen_size=screen_size,
+                pointer_gain=(1.0, 1.0),
+            ),
+            policy=replace(
+                MACOS_POLICY,
+                scroll=ScrollModel(
+                    "wheel",
+                    px_per_tick=mac.scroll_px_per_tick,
+                    natural=mac.scroll_natural,
+                ),
+            ),
+            ocr_engine=default_ocr_engine() if mac.enable_ocr else None,
+            descriptor=descriptor,
+            leases=leases,
+            session_id=session_id,
+        )
+        if capability_evidence_enabled():
+            try:
+                session.capability_registry = CapabilityRegistry(SqliteCapabilityEvidenceStore())
+            except (OSError, RuntimeError, ValueError) as exc:
+                logger.warning(f"Capability evidence store unavailable: {exc}")
+        driver = UvcHidDriver(session, device_id="macos-uvc", platform="macos")
+        completed = True
+    finally:
+        if not completed:
+            _close_quietly(control)
+            _close_quietly(capture)
+            leases.release()
+
+    ctx.device_session = session
+    _attach_descriptor(ctx, descriptor)
+    logger.info(
+        f"Device driver: {driver.device_id} ({mac.describe()}); "
+        f"capabilities: {_describe_capabilities(driver.capabilities)}"
+    )
+    return ProfileBuild(
+        profile_id="uvc_hid",
+        session=session,
+        driver=driver,
+        adapters={},
+        leases=leases,
+    )
+
+
 def build_mock_profile(runtime, request, registry):
     ctx = runtime
     device = getattr(ctx, "device", None)
@@ -326,6 +472,11 @@ def build_android_profile(runtime, request, registry):
     # The driver facade and the Session share the same adapters; the Session is
     # the runtime-owned observation/action surface (ADR-003/Phase 3R).
     driver._session_cache = session
+    # Identity only: the prompt calls this an Android device, and nothing else changes
+    # (no ports, no capability declarations, so the backend stays visible in the view).
+    from artemis.drivers.android.extension import build_android_extension
+
+    session.adapter_state["platform_extension"] = build_android_extension()
     ctx.device_session = session
     _attach_descriptor(
         ctx,
@@ -351,7 +502,23 @@ def _composition_request(ctx: "ArtemisContext") -> CompositionRequest:
     if os.environ.get("ARTEMIS_MOCK_DRIVER") == "1":
         platform = "mock"
 
-    if platform == "ios":
+    if platform == "macos":
+        from artemis.drivers.uvc_hid import UvcHidDriver
+
+        capabilities = UvcHidDriver.capabilities
+        capability_ids = frozenset(
+            {
+                CapabilityId.FRAME_CAPTURE,
+                CapabilityId.POINTER_RELATIVE,
+                CapabilityId.POINTER_ABSOLUTE,
+                CapabilityId.USB_HID,
+                CapabilityId.SERIAL_COMMAND,
+            }
+        )
+        profile_id = "uvc_hid"
+        uvc_available = True
+        capture_mode = (os.environ.get("ARTEMIS_MACOS_CAPTURE") or "frame").strip().lower()
+    elif platform == "ios":
         from artemis.drivers.ios.ios_uvc_hid_driver import IOSUvcHidDriver
 
         capabilities = IOSUvcHidDriver.capabilities
@@ -359,6 +526,10 @@ def _composition_request(ctx: "ArtemisContext") -> CompositionRequest:
             {
                 CapabilityId.FRAME_CAPTURE,
                 CapabilityId.POINTER_RELATIVE,
+                # The board also exposes the absolute collection (amove/aclick); whether
+                # this build has it is a runtime probe, not a selection-time fact, so the
+                # request declares both channels (see the `esp32_hid` adapter manifest).
+                CapabilityId.POINTER_ABSOLUTE,
                 CapabilityId.USB_HID,
                 CapabilityId.SERIAL_COMMAND,
             }

@@ -1,5 +1,7 @@
 """Declared Flash risk posture (Stage 4)."""
 
+import pytest
+
 from artemis.safety.flash import FlashMode, flash_action_policy
 
 
@@ -207,3 +209,17 @@ def test_click_sequence_out_of_range_point_is_rejected():
 
     assert decision.allowed is False
     assert decision.incident == "coordinate_space_mismatch"
+
+
+def test_the_observation_budget_is_overridable_per_rig(monkeypatch):
+    from artemis.safety.flash import flash_action_policy
+
+    monkeypatch.delenv("ARTEMIS_FLASH_MAX_OBSERVATION_AGE_S", raising=False)
+    assert flash_action_policy("click").max_observation_age_s == 5.0
+
+    monkeypatch.setenv("ARTEMIS_FLASH_MAX_OBSERVATION_AGE_S", "8")
+    assert flash_action_policy("click").max_observation_age_s == 8.0
+
+    monkeypatch.setenv("ARTEMIS_FLASH_MAX_OBSERVATION_AGE_S", "soon")
+    with pytest.raises(ValueError, match="ARTEMIS_FLASH_MAX_OBSERVATION_AGE_S"):
+        flash_action_policy("click")

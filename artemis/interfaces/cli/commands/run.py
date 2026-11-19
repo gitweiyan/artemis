@@ -334,7 +334,7 @@ def run_command(
     from artemis.context import DevicePlatform
 
     requested_platform, _ = resolve_target(platform, device_serial, select=None)
-    if requested_platform is DevicePlatform.IOS:
+    if requested_platform in (DevicePlatform.IOS, DevicePlatform.MACOS):
         is_standalone = True
 
     # All platforms route through unified Artemis Daemon unless specifically configured as standalone
@@ -420,7 +420,7 @@ def run_command(
                 f"[yellow]Daemon routing notice: {exc}. Falling back to local execution...[/yellow]"
             )
 
-    if requested_platform is not DevicePlatform.IOS:
+    if requested_platform not in (DevicePlatform.IOS, DevicePlatform.MACOS):
         display_local_device_status(console, host=settings.ADB_HOST, port=settings.ADB_PORT)
     cancelled = False
     original_sigterm = None

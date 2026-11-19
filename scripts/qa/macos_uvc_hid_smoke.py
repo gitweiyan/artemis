@@ -1,11 +1,15 @@
-"""Minimal macOS UVC + ESP32 HID smoke using the existing iOS composition.
+"""Minimal macOS UVC + ESP32 HID smoke through the platform-neutral builder.
 
 This intentionally does not add a macOS Profile or a second DeviceSession. It
-composes the same ``build_ios_uvc_session`` path used by the iOS rig, with two
-explicit differences:
+composes ``build_uvc_hid_session`` with ``DESKTOP_POLICY`` (ADR-016 §4.4): a windowed
+desktop reached over HDMI + HID. It declares no iOS semantics and prefers the board's
+absolute collection; the cursor model (arrow / I-beam) is only the fallback.
 
-* the UVC frame is not cropped to the iPhone letterbox;
-* the pointer session does not press the iOS Home shortcut (Cmd+H).
+* no SpringBoard label lift (a macOS click lands exactly where the target is);
+* no Home chord (Cmd+H would hide the foreground app on macOS);
+* no iOS navigation/text extension;
+* no pointer appearance detector, so a click is never claimed verified when the
+  pointer cannot be seen. An ``os_arrow`` LocateAnything model is the next step.
 
 The target must be a visible, disposable UI (e.g. a blank TextEdit document).
 Exit code 0 means the firmware/HID/observation commands completed; the printed
@@ -22,7 +26,7 @@ import time
 
 from artemis.adapters.esp32_control import Esp32BridgeControl
 from artemis.adapters.uvc import UvcCapture
-from artemis.devices.ios_uvc import build_ios_uvc_session
+from artemis.devices.uvc_hid import DESKTOP_POLICY, UvcHidRig, build_uvc_hid_session
 from artemis.perception.pointer_detection import changed
 
 
@@ -34,10 +38,6 @@ async def _run(args: argparse.Namespace) -> int:
     frame_size = (args.width, args.height)
     screen_size = (args.screen_width or args.width, args.screen_height or args.height)
 
-    # The absolute pointer path does not need the iOS ring locator or the
-    # LocateAnything service. Keep the existing builder's optional pieces off.
-    os.environ.setdefault("ARTEMIS_IOS_LOCATE_URL", "off")
-
     capture = UvcCapture(
         device,
         size=frame_size,
@@ -46,13 +46,11 @@ async def _run(args: argparse.Namespace) -> int:
         timeout_s=args.capture_timeout,
     )
     control = Esp32BridgeControl(port, ack_timeout_s=args.ack_timeout)
-    session = build_ios_uvc_session(
+    session = build_uvc_hid_session(
         capture,
         control,
-        frame_size=frame_size,
-        screen_size=screen_size,
-        pointer_gain=(1.0, 1.0),
-        home_screen=False,
+        rig=UvcHidRig(frame_size=frame_size, screen_size=screen_size, pointer_gain=(1.0, 1.0)),
+        policy=DESKTOP_POLICY,
     )
 
     try:

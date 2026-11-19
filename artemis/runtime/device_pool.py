@@ -480,6 +480,8 @@ device_pool = DevicePool()
 
 #: The device id an iOS UVC + HID rig reports when the caller names none.
 IOS_DEVICE_ID = "ios-uvc"
+#: The same for a macOS target behind the same kind of rig.
+MACOS_DEVICE_ID = "macos-uvc"
 
 
 def resolve_target(
@@ -499,8 +501,13 @@ def resolve_target(
     requested = str(platform or os.environ.get("ARTEMIS_DEVICE_PLATFORM") or "android").lower()
     if requested == DevicePlatform.IOS.value:
         return DevicePlatform.IOS, serial or IOS_DEVICE_ID
+    if requested == DevicePlatform.MACOS.value:
+        return DevicePlatform.MACOS, serial or MACOS_DEVICE_ID
     if requested != DevicePlatform.ANDROID.value:
-        raise ValueError(f"Unsupported device platform: {requested!r} (use 'android' or 'ios')")
+        raise ValueError(
+            f"Unsupported device platform: {requested!r}"
+            " (use 'android', 'ios' or 'macos')"
+        )
 
     device_id = serial
     if not device_id and select is not None:

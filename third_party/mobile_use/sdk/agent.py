@@ -206,10 +206,10 @@ class AgentBase:
                 [str(getattr(report, "session_id", "?")) for report in cleanup_summary.pending],
             )
 
-        # ADB is the Android transport. An explicitly configured iOS rig is reached over
-        # UVC + a serial HID board, so it must not require the adb binary to exist.
+        # ADB is the Android transport. An explicitly configured iOS/macOS rig is reached
+        # over UVC + a serial HID board, so it must not require the adb binary to exist.
         if (
-            self._config.device_platform != DevicePlatform.IOS
+            self._config.device_platform not in (DevicePlatform.IOS, DevicePlatform.MACOS)
             and os.environ.get("ARTEMIS_CLOUD_MODE") != "1"
             and not which("adb")
         ):
@@ -234,9 +234,9 @@ class AgentBase:
             logger.error(error_msg)
             raise DeviceNotFoundError(error_msg)
 
-        # ADB is the Android transport, not a universal requirement: an iOS rig is
-        # reached over UVC + a serial HID board.
-        needs_adb = platform != DevicePlatform.IOS
+        # ADB is the Android transport, not a universal requirement: an iOS or macOS rig
+        # is reached over UVC + a serial HID board.
+        needs_adb = platform not in (DevicePlatform.IOS, DevicePlatform.MACOS)
 
         # Initialize clients
         publish_startup_progress(
@@ -1149,6 +1149,11 @@ class AgentBase:
             from artemis.drivers.ios.config import ios_device_context
 
             return ios_device_context(device_id)
+
+        if platform == DevicePlatform.MACOS:
+            from artemis.drivers.macos.config import macos_device_context
+
+            return macos_device_context(device_id)
 
         if os.environ.get("ARTEMIS_CLOUD_MODE") == "1":
             width, height = (1080, 2400)

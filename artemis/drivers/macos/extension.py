@@ -1,0 +1,184 @@
+"""macOS platform extension: Spotlight launch, Cmd+[ back, ASCII text (ADR-010).
+
+The target is a Mac reached over HDMI in / USB HID out. There is no Accessibility tree
+and no shell, so everything semantic that is not a click or a keystroke lives here, and
+the generic layers keep seeing only the ``PlatformExtension`` ports.
+"""
+
+from __future__ import annotations
+
+from typing import Any, Callable
+
+from artemis.core.capabilities import (
+    CapabilityDeclaration,
+    CapabilityId,
+    CapabilityManifest,
+)
+from artemis.core.platform_extension import (
+    AppLifecycleResult,
+    PlatformExtension,
+    PromptGuidance,
+    PromptSection,
+    TextInputPlan,
+    TextInputPolicy,
+)
+
+__all__ = [
+    "MACOS_EXTENSION_ID",
+    "MacosAppLifecycle",
+    "MacosNavigation",
+    "MacosPlatformExtension",
+    "MacosTextInput",
+    "build_macos_extension",
+]
+
+MACOS_EXTENSION_ID = "macos.keyboard_pointer"
+
+_MACOS_PROMPT_SECTION = PromptSection(
+    section_id="macos.keyboard",
+    title="macOS: drive the keyboard, not the wallpaper",
+    body="""You are controlling a Mac through an HDMI capture card and a USB HID board. There
+is no accessibility tree, no shell and no clipboard: every action is a click at a
+screen coordinate or a keystroke.
+
+Rules that save turns:
+
+1. Text goes to the *focused* field. Click the field first when it is not obviously
+   focused; typing into the desktop does nothing.
+2. The browser address bar is `press_key(key="cmd+l")`; then `type` the URL (or use
+   `input_text` with the address bar already focused) and press Enter. `cmd+t` opens a
+   tab, `cmd+n` a window, `cmd+w` closes one. Do not hunt for the address bar with the
+   pointer unless `cmd+l` visibly fails.
+3. If there is no browser window at all, launch it first: `manage_app(action="launch",
+   app_name="Chrome")` (Spotlight), or `press_key(key="cmd+n")` when it is already
+   frontmost. Clicking an address bar that does not exist changes nothing and counts as
+   a failed action.
+4. Typing is ASCII (letters, digits, common punctuation). Chinese text cannot be typed
+   by this board — prefer URLs, search in English, or on-screen controls.
+5. Destructive shortcuts are real here: `Cmd+Q` quits the app, `Cmd+W` closes the
+   window, `Cmd+H` hides it. Use them only when the goal asks for it.
+6. A click that changes nothing on screen is reported as a failed action. Clicking
+   empty desktop is therefore a dead end; aim at a control that reacts.
+7. Launch apps with `manage_app(action="launch", ...)`: it presses `Cmd+Space`, types
+   the name and opens the top hit (Spotlight). Verify the next screen.
+8. Permission sheets (location, local network) may appear over the page. `Escape` or
+   the "don't allow" button dismisses them; the page content behind them is still real.
+9. Input sources: `press_key(key="ctrl+space")` selects the previous input source and
+   `ctrl+opt+space` the next one (the macOS defaults). Opening the input menu once shows
+   every installed source and a checkmark on the active one: read it, and if the state is
+   already what the goal asks for, report the answer — do not press Escape and open the
+   same menu again to re-confirm. A menu you opened yourself is a one-shot probe.
+10. When the goal is already satisfied, say so and end the turn. Every extra probe costs
+   a full turn (several seconds), and repeating a probe you already answered is the most
+   common way a correct run gets stopped by the stagnation guard.""",
+)
+
+
+class MacosAppLifecycle:
+    """Launch/quit through the keyboard; the caller verifies the resulting screen."""
+
+    def __init__(self, control, *, capture=None) -> None:
+        self.control = control
+        self.capture = capture
+
+    def launch(self, identifier: str) -> AppLifecycleResult:
+        name = str(identifier or "").strip()
+        if not name:
+            return AppLifecycleResult(False, "an app name is required", needs_observation=False)
+        if not name.isascii():
+            return AppLifecycleResult(
+                False, f"the HID board types ASCII only: {name!r}", needs_observation=False
+            )
+        try:
+            self.control.press_named_key("spotlight")
+            self.control.type_text(name)
+            self.control.press_named_key("enter")
+        except (OSError, RuntimeError, ValueError, AttributeError) as exc:
+            return AppLifecycleResult(False, f"Spotlight launch failed: {exc}", needs_observation=False)
+        # Spotlight needs a moment; the caller must look at the next frame anyway.
+        return AppLifecycleResult(
+            True, f"Spotlight launch requested for {name!r}", needs_observation=True
+        )
+
+    def stop(self, identifier: str | None = None) -> AppLifecycleResult:
+        try:
+            self.control._timed("keymod 8 20")  # Cmd+Q quits the frontmost app
+        except (OSError, RuntimeError, ValueError, AttributeError) as exc:
+            return AppLifecycleResult(False, f"quit failed: {exc}", needs_observation=False)
+        return AppLifecycleResult(True, "quit requested for the frontmost app", needs_observation=True)
+
+    def current(self) -> str | None:
+        return None
+
+
+class MacosNavigation:
+    """BACK is ``Cmd+[``; ``home`` hides the frontmost app (the closest analogue)."""
+
+    def __init__(self, control) -> None:
+        self.control = control
+
+    def back(self) -> None:
+        self.control._timed("keymod 8 47")  # Cmd+[
+
+    def home(self) -> None:
+        self.control._timed("keymod 8 11")  # Cmd+H hides the app
+
+    def app_switch(self) -> None:
+        self.control._timed("keymod 8 43")  # Cmd+Tab
+
+
+class MacosTextInput(TextInputPolicy):
+    """The board types ASCII (letters, digits, common punctuation) and nothing else."""
+
+    def prepare(self, text: str) -> TextInputPlan:
+        prepared = str(text)
+        if not prepared.isascii():
+            raise ValueError(
+                f"this HID board types ASCII only, refusing {prepared!r}; use a URL, an"
+                " English query, or an on-screen control instead"
+            )
+        return TextInputPlan(text=prepared, encoding="ascii")
+
+
+class MacosPlatformExtension(PlatformExtension):
+    """The macOS profile's extension, with its capability manifest."""
+
+    @classmethod
+    def build(
+        cls, control, *, sink=None, capture=None, locator=None
+    ) -> MacosPlatformExtension:
+        capabilities = CapabilityManifest(
+            adapter_id=MACOS_EXTENSION_ID,
+            adapter_version="1",
+            declarations=(
+                CapabilityDeclaration(CapabilityId.APP_LAUNCH),
+                CapabilityDeclaration(CapabilityId.KEYBOARD_KEY),
+                CapabilityDeclaration(CapabilityId.TEXT_INPUT),
+                *(
+                    (CapabilityDeclaration(CapabilityId.GROUNDING_LOCATE),)
+                    if locator is not None
+                    else ()
+                ),
+            ),
+        )
+        return cls(
+            extension_id=MACOS_EXTENSION_ID,
+            platform_family="macos",
+            capabilities=capabilities,
+            app_lifecycle=MacosAppLifecycle(control, capture=capture),
+            navigation=MacosNavigation(control),
+            text_input=MacosTextInput(),
+            grounding=locator,
+            prompt_guidance=PromptGuidance(
+                guidance_id="macos.keyboard",
+                sections=(_MACOS_PROMPT_SECTION,),
+            ),
+            metadata={
+                "role_title": "macOS Device Operator (HDMI capture + USB HID)",
+                "device_noun": "Mac",
+            },
+        )
+
+
+def build_macos_extension(control, *, sink=None, capture=None, locator=None) -> MacosPlatformExtension:
+    return MacosPlatformExtension.build(control, sink=sink, capture=capture, locator=locator)

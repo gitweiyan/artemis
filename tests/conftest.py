@@ -39,6 +39,12 @@ def _isolate_host_resource_leases(monkeypatch):
     monkeypatch.setenv("ARTEMIS_CAPABILITY_EVIDENCE", "0")
     monkeypatch.delenv("ARTEMIS_CAPABILITY_DB", raising=False)
     monkeypatch.delenv("ARTEMIS_CAPABILITY_ARTIFACTS", raising=False)
+    # A developer machine may have the real grounding service listening on 7861/7863.
+    # Unit tests must not depend on that: a session built in a test would otherwise query
+    # it and change behaviour (measured 2026-11-17: three `ios-smoke` tests failed only
+    # while the service was up). Tests that need a URL set it themselves.
+    monkeypatch.setenv("ARTEMIS_IOS_LOCATE_URL", "off")
+    monkeypatch.setenv("ARTEMIS_LOCATE_URL", "off")
 
 
 @pytest.fixture
