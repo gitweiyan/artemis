@@ -317,8 +317,8 @@ def builtin_registry(runtime: Any | None = None) -> AdapterRegistry:
 
     from artemis.devices.capability_adapters import (
         android_adapters,
-        ios_adapters,
         mock_adapters,
+        uvc_hid_adapters,
     )
     from artemis.drivers.factory import (
         build_android_profile,
@@ -328,7 +328,7 @@ def builtin_registry(runtime: Any | None = None) -> AdapterRegistry:
     )
 
     registry = AdapterRegistry()
-    for adapter in (*android_adapters(), *ios_adapters(), *mock_adapters()):
+    for adapter in (*android_adapters(), *uvc_hid_adapters(), *mock_adapters()):
         registry.register_adapter(adapter)
 
     registry.register_profile(

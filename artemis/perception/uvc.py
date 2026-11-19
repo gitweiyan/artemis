@@ -64,7 +64,7 @@ class UvcSource:
         raw_url = "" if locate_url is None else str(locate_url).strip()
         self.locate_url = "" if raw_url.lower() in ("off", "none", "0") else raw_url
         self._locate_client = None
-        #: Lifts a matched *label* onto the element that is actually tappable (the iOS
+        #: Lifts a matched *label* onto the element that is actually tappable (a phone
         #: springboard's icon above it). Without it a tap lands on the text and does
         #: nothing — measured live 2026-10-21.
         self.target_adjuster = target_adjuster

@@ -2,7 +2,7 @@
 
 The composition the selector calls ``app``: a driver behind an automation helper offers a
 UI tree, absolute taps and text. Building it as a ``DeviceSession`` means the orchestrator
-sees the same shape it sees for the iOS rig — sources, sinks, geometry — and the choice of
+sees the same shape it sees for a UVC+HID rig — sources, sinks, geometry — and the choice of
 composition stays a decision, not a driver special case.
 """
 

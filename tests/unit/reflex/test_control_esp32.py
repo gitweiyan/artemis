@@ -649,3 +649,10 @@ def test_an_unknown_modifier_is_refused(esp32):
     with pytest.raises(ValueError, match="unsupported modifier"):
         control.press_named_key("hyper+a")
     assert recorder.lines == []
+
+
+def test_home_chord_sends_cmd_h(esp32):
+    """The neutral name for the Home chord; ``ios_home`` remains the compat alias."""
+    control, recorder = esp32()
+    control.home_chord()
+    assert recorder.lines == ["keymod 8 11\n"]

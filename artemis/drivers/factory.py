@@ -102,7 +102,7 @@ def build_ios_profile(runtime, request, registry):
         )
 
     from artemis.devices.ios_uvc import build_ios_uvc_session
-    from artemis.drivers.ios.config import IosRuntimeConfig
+    from artemis.drivers.ios.config import IosRuntimeConfig, camera_available_from_env
     from artemis.drivers.ios.ios_uvc_hid_driver import IOSUvcHidDriver
     from artemis.devices.composition import (
         CompositionError,
@@ -133,8 +133,8 @@ def build_ios_profile(runtime, request, registry):
         # the crop would defeat the point. Keep the pinned value and let the smoke's
         # frame_fit stage report a crop that no longer frames the phone.
         logger.info(
-            "UV C crop stays as configured (stream mode): run ARTEMIS_IOS_CAPTURE=frame"
-            " artemis ios-smoke to measure it"
+            "UV C crop stays as configured (stream mode): run ARTEMIS_UVC_HID_CAPTURE=frame"
+            " artemis rig-smoke to measure it (legacy: ARTEMIS_IOS_CAPTURE, artemis ios-smoke)"
         )
     composition = select_composition(
         CompositionRequest(
@@ -143,7 +143,7 @@ def build_ios_profile(runtime, request, registry):
             capabilities=IOSUvcHidDriver.capabilities,
             screen_size=_descriptor_screen_size(ctx) or ios.screen_size,
             uvc_available=True,
-            camera_available=bool(os.environ.get("ARTEMIS_IOS_CAMERA", "").strip()),
+            camera_available=camera_available_from_env(),
             capture_mode=ios.capture_mode,
         )
     )
@@ -536,7 +536,9 @@ def _composition_request(ctx: "ArtemisContext") -> CompositionRequest:
         )
         profile_id = "ios.uvc_hid"
         uvc_available = True
-        capture_mode = (os.environ.get("ARTEMIS_IOS_CAPTURE") or "frame").strip().lower()
+        from artemis.drivers.ios.config import capture_mode_from_env
+
+        capture_mode = capture_mode_from_env()
     elif platform == "mock":
         capabilities = CapabilitySet()
         capability_ids = frozenset({CapabilityId.FRAME_CAPTURE})

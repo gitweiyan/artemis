@@ -1333,7 +1333,7 @@ def test_two_rejected_absolute_reports_are_named_absolute_unavailable():
     assert result.ok is False
     assert result.incident == "absolute_unavailable"
     assert result.attempts == 2, "one retry, then the gap is named"
-    assert "firmware" in result.message and "ios-smoke" in result.message
+    assert "firmware" in result.message and "rig-smoke" in result.message
     assert control.absolute_clicks == 0
 
 
@@ -1613,3 +1613,42 @@ def test_an_explicit_tolerance_is_not_scaled():
     )
 
     assert controller.tolerance_px == 5.0
+
+
+class ChordFirstControl(FakeControl):
+    """A control that offers both names: the neutral chord must win."""
+
+    def home_chord(self):
+        self.ios_homes += 1
+        self.events.append("home_chord")
+
+
+class ChordOnlyControl(FakeControl):
+    """A control that only offers the neutral chord (no legacy ``ios_home``)."""
+
+    def home_chord(self):
+        self.ios_homes += 1
+        self.events.append("home_chord")
+
+    def ios_home(self):
+        raise AssertionError("the legacy ios_home must not be called")
+
+
+def test_pointer_session_prefers_the_neutral_home_chord():
+    session, control = _session(ChordFirstControl())
+
+    session.connect()
+
+    assert control.events[:2] == ["home_chord", "mouse_home"], "neutral chord before pointer home"
+    assert control.ios_homes == 1
+
+
+def test_pointer_session_works_with_only_the_neutral_home_chord():
+    session, control = _session(ChordOnlyControl())
+
+    session.connect()
+
+    assert control.events[:2] == ["home_chord", "mouse_home"]
+    assert control.ios_homes == 1
+    assert session.position == (0.0, 0.0)
+    assert session.connected is True

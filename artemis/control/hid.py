@@ -18,9 +18,9 @@ from third_party.mobile_use.utils.logger import get_logger
 
 logger = get_logger(__name__)
 
-#: Where a drag starts, as a fraction of the frame height. iOS reads a downward drag
-#: from the very top as Control Center and an upward drag from the bottom as Home (it
-#: leaves the app), and a pointer parked on an edge has no room to drag at all. An
+#: Where a drag starts, as a fraction of the frame height. A phone reads a downward
+#: drag from the very top as Control Center and an upward drag from the bottom as Home
+#: (it leaves the app), and a pointer parked on an edge has no room to drag at all. An
 #: upward drag therefore starts low in the frame, a downward one high, and both stay
 #: clear of the edge they move away from.
 
@@ -30,7 +30,7 @@ logger = get_logger(__name__)
 #: A scroll moves at least this much of the frame. The first arrow press can merely
 #: put the focus ring around a container — a change, but not a scroll.
 
-#: iOS's interactive pop gesture (what BACK means on this rig) must start on the
+#: A phone's interactive pop gesture (what BACK means on this rig) must start on the
 #: *physical* left edge and travel past the ~1/3-width completion threshold before
 #: the button is released. Mid-height keeps it clear of the Control Center / Home
 #: gesture bands. A short, paced drag is more reliably recognised than a flick.
@@ -269,7 +269,7 @@ class HidControlSink:
 
     async def press_key(self, key) -> ActionResult:
         # BACK is deliberately *not* handled here: the HID keyboard has no Back key.
-        # IOSUvcHidDriver routes BACK to go_back() (the edge gesture) before it can
+        # The UVC+HID driver routes BACK to go_back() (the edge gesture) before it can
         # reach this method; a direct keyboard call still gets the refusal below.
         press = getattr(self._control, "press_named_key", None)
         if press is None:

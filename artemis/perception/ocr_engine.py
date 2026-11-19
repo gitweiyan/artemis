@@ -1,6 +1,6 @@
 """Pick the OCR engine this machine can actually run.
 
-The iOS rig has no UI tree, so OCR is the only text locator — and a missing engine must
+A UVC+HID rig has no UI tree, so OCR is the only text locator — and a missing engine must
 be a visible capability gap, not an exception deep inside a task. PaddleOCR is preferred
 where it is installed (the Android-side choice); on the Mac that owns the rig, macOS
 Vision is the local fallback that needs no model download or API key.

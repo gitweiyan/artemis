@@ -1,7 +1,7 @@
 """Phased pointer motion: how far to move, and how many HID units that is.
 
-The relative pointer has no absolute position and iOS accelerates it differently at
-different speeds, so a single pixel-per-unit gain cannot serve both a long travel and a
+The relative pointer has no absolute position and a phone OS accelerates it differently
+at different speeds, so a single pixel-per-unit gain cannot serve both a long travel and a
 fine correction. This module owns the two pure decisions of that movement — which phase
 a segment belongs to, and how to convert its frame-pixel displacement into HID units —
 with one gain per phase, learned from observations. It performs no I/O and knows no

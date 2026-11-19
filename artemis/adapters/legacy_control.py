@@ -704,7 +704,7 @@ class Esp32HidControl(Control):
                 raise ValueError(f"unsupported shortcut {name!r} for the HID keyboard")
             return self._timed(f"keymod {modifiers} {usage}")
         if key == "home":
-            self.ios_home()
+            self.home_chord()
             return 0.0
         shortcut = self.KEY_SHORTCUTS.get(key)
         if shortcut is not None:
@@ -811,9 +811,13 @@ class Esp32HidControl(Control):
         """The firmware's one-shot ``home`` burst — kept for diagnostics only."""
         return self._timed("home")
 
-    def ios_home(self) -> float:
-        """Go to the iOS Home screen (Cmd+H); distinct from ``mouse_home``."""
+    def home_chord(self) -> float:
+        """Send the target's Home chord (Cmd+H); distinct from ``mouse_home``."""
         return self._timed("keymod 8 11")
+
+    def ios_home(self) -> float:
+        """Compat alias for ``home_chord`` (the historical name)."""
+        return self.home_chord()
 
     def mouse_click(self) -> float:
         return self._timed("click")

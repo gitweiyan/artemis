@@ -1,12 +1,15 @@
-"""The iOS UVC + ESP32 HID rig, described by validated configuration.
+"""The UVC + ESP32 HID rig, described by validated configuration.
 
 One place turns environment variables into a session description, so a run either
 starts from a coherent rig or fails at configuration time naming the setting that is
-wrong. The defaults are the measured rig (2026-10-19/20): an HDMI capture card at
+wrong. The defaults are the measured iOS rig (2026-10-19/20): an HDMI capture card at
 1920x1080 with the phone's picture at ``736,53,1185,1027`` (a 449x974 frame), an
 iPhone 14 Pro Max at 1080x2400, and a pointer gain of 1.8 device pixels per HID unit.
 
 No hardware is touched here: this module is importable and testable on any machine.
+
+The ``ARTEMIS_UVC_HID_*`` names are the neutral ones; the ``ARTEMIS_IOS_*`` spellings
+keep working so existing rig scripts do not break.
 """
 
 from __future__ import annotations
@@ -20,6 +23,8 @@ __all__ = [
     "IosConfigError",
     "IosProfileConfig",
     "IosRuntimeConfig",
+    "camera_available_from_env",
+    "capture_mode_from_env",
     "ios_device_context",
 ]
 
@@ -44,10 +49,18 @@ ENV_SCREEN_SIZE = "ARTEMIS_IOS_SCREEN_SIZE"
 ENV_POINTER_GAIN = "ARTEMIS_IOS_POINTER_GAIN"
 ENV_OCR = "ARTEMIS_IOS_OCR"
 ENV_CAPTURE = "ARTEMIS_IOS_CAPTURE"
+#: Neutral names for the same settings (the legacy IOS_ spellings still work).
+ENV_UVC_HID_SCREEN_SIZE = "ARTEMIS_UVC_HID_SCREEN_SIZE"
+ENV_UVC_HID_POINTER_GAIN = "ARTEMIS_UVC_HID_POINTER_GAIN"
+ENV_UVC_HID_OCR = "ARTEMIS_UVC_HID_OCR"
+ENV_UVC_HID_CAPTURE = "ARTEMIS_UVC_HID_CAPTURE"
+#: Whether a phone-camera observation source is available for this run.
+ENV_CAMERA = "ARTEMIS_CAMERA"
+ENV_IOS_CAMERA = "ARTEMIS_IOS_CAMERA"
 
 
 class IosConfigError(RuntimeError):
-    """The iOS rig is not configured well enough to build a session."""
+    """The UVC + HID rig is not configured well enough to build a session."""
 
 
 def _env(env: Mapping[str, str], name: str) -> str | None:
@@ -115,6 +128,49 @@ def _flag(env: Mapping[str, str], name: str, default: bool) -> bool:
     if lowered in ("0", "false", "no", "off"):
         return False
     raise IosConfigError(f"{name} must be 0 or 1, got {raw!r}")
+
+
+def _size_dual(env: Mapping[str, str], new_name: str, legacy_name: str):
+    """Read ``new_name`` first; the legacy spelling only fills the gap.
+
+    A bad value names the variable that supplied it, so a run driven by the new
+    name gets the new name in the error.
+    """
+    if _env(env, new_name) is not None:
+        return _size(env, new_name)
+    return _size(env, legacy_name)
+
+
+def _floats_dual(env: Mapping[str, str], new_name: str, legacy_name: str):
+    if _env(env, new_name) is not None:
+        return _floats(env, new_name)
+    return _floats(env, legacy_name)
+
+
+def _flag_dual(env: Mapping[str, str], new_name: str, legacy_name: str, default: bool):
+    if _env(env, new_name) is not None:
+        return _flag(env, new_name, default)
+    return _flag(env, legacy_name, default)
+
+
+def capture_mode_from_env(env: Mapping[str, str] | None = None) -> str:
+    """The capture mode under either spelling (``ARTEMIS_UVC_HID_CAPTURE`` wins)."""
+    env = os.environ if env is None else env
+    value = _env(env, ENV_UVC_HID_CAPTURE)
+    name = ENV_UVC_HID_CAPTURE
+    if value is None:
+        value = _env(env, ENV_CAPTURE)
+        name = ENV_CAPTURE
+    mode = (value or "frame").strip().lower()
+    if mode not in ("stream", "frame"):
+        raise IosConfigError(f"{name} must be 'stream' or 'frame', got {mode!r}")
+    return mode
+
+
+def camera_available_from_env(env: Mapping[str, str] | None = None) -> bool:
+    """Whether a camera observation source is available (either spelling)."""
+    env = os.environ if env is None else env
+    return bool(_env(env, ENV_CAMERA) or _env(env, ENV_IOS_CAMERA))
 
 
 def _crop(env: Mapping[str, str]) -> tuple[int, int, int, int]:
@@ -205,23 +261,21 @@ class IosRuntimeConfig:
         port = _env(env, ENV_ESP32_PORT)
         if not port:
             raise IosConfigError(
-                f"iOS UVC + HID runs need {ENV_ESP32_PORT} (the ESP32-S3 board's serial"
+                f"UVC + HID runs need {ENV_ESP32_PORT} (the ESP32-S3 board's serial"
                 " port, e.g. /dev/tty.usbmodem1101). Without it Artemis would silently"
                 " fall back to Android ADB, which cannot drive this rig."
             )
-        gain = _floats(env, ENV_POINTER_GAIN) or DEFAULT_POINTER_GAIN
-        mode = (_env(env, ENV_CAPTURE) or "frame").lower()
-        if mode not in ("stream", "frame"):
-            raise IosConfigError(f"{ENV_CAPTURE} must be 'stream' or 'frame', got {mode!r}")
+        gain = _floats_dual(env, ENV_UVC_HID_POINTER_GAIN, ENV_POINTER_GAIN) or DEFAULT_POINTER_GAIN
+        mode = capture_mode_from_env(env)
         return cls(
             esp32_port=port,
             uvc_device=_env(env, ENV_UVC_DEVICE) or "USB Video",
             uvc_port_hint=_env(env, ENV_UVC_PORT_HINT) or cls._profile_port_hint(),
             uvc_crop=_crop(env),
             uvc_crop_explicit=_env(env, ENV_UVC_CROP) is not None,
-            screen_size=_size(env, ENV_SCREEN_SIZE) or DEFAULT_SCREEN_SIZE,
+            screen_size=_size_dual(env, ENV_UVC_HID_SCREEN_SIZE, ENV_SCREEN_SIZE) or DEFAULT_SCREEN_SIZE,
             pointer_gain=gain,
-            enable_ocr=_flag(env, ENV_OCR, True),
+            enable_ocr=_flag_dual(env, ENV_UVC_HID_OCR, ENV_OCR, True),
             capture_mode=mode,
         )
 
@@ -230,7 +284,7 @@ class IosRuntimeConfig:
         crop = ",".join(str(value) for value in self.uvc_crop)
         gain = ",".join(f"{value:g}" for value in self.pointer_gain)
         return (
-            f"iOS UVC+HID port={self.esp32_port} device={self.uvc_device!r}"
+            f"UVC+HID port={self.esp32_port} device={self.uvc_device!r}"
             f" crop={crop} frame={self.frame_size[0]}x{self.frame_size[1]}"
             f" screen={self.screen_size[0]}x{self.screen_size[1]} gain={gain}"
             f" ocr={'on' if self.enable_ocr else 'off'} capture={self.capture_mode}"

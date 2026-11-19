@@ -73,10 +73,10 @@ class TapResult:
 
 
 class PointerSession:
-    """Dead-reckoned pointer state for one iOS mouse connection.
+    """Dead-reckoned pointer state for one relative HID mouse connection.
 
-    iOS starts a newly connected pointer at the top-left and keeps clicking at the
-    last position even after the cursor hides. ``home`` is verified to re-anchor
+    A phone OS starts a newly connected pointer at the top-left and keeps clicking at
+    the last position even after the cursor hides. ``home`` is verified to re-anchor
     repeatedly, so state is ``origin + calibrated HID deltas``, clamped to the screen.
     UVC is only needed for calibration/correction, not for every tap.
     """
@@ -101,8 +101,8 @@ class PointerSession:
         self._y = 0.0
         self.connected = False
         self.home_settle_s = max(0.0, float(home_settle_s))
-        #: iOS Home (Cmd+H) is part of the iOS pointer ritual, not a generic
-        #: absolute-pointer requirement. A non-iOS HID target can already be on
+        #: The Home chord (Cmd+H) is part of the phone pointer ritual, not a generic
+        #: absolute-pointer requirement. A non-phone HID target can already be on
         #: the screen it wants to control and must not have its app hidden.
         self.home_screen = bool(home_screen)
         #: Whether connecting may move the pointer to the top-left. A rig that places the
@@ -117,11 +117,14 @@ class PointerSession:
         return self._x, self._y
 
     def ensure_home_screen(self) -> None:
-        """Return to the iOS Home screen without touching the pointer state."""
+        """Return to the target's Home screen without touching the pointer state."""
         if not self.home_screen:
             return
-        if hasattr(self.control, "ios_home"):
-            self.control.ios_home()
+        press_home = getattr(self.control, "home_chord", None) or getattr(
+            self.control, "ios_home", None
+        )
+        if press_home is not None:
+            press_home()
             if self.home_settle_s > 0:
                 time.sleep(self.home_settle_s)
 
@@ -521,8 +524,8 @@ class SessionTapController:
     def _connect_pointer(self) -> TapResult | None:
         """Connect the session, refusing when the connect itself replaced the screen.
 
-        ``PointerSession.connect()`` presses Cmd+H (iOS Home) and re-anchors the pointer
-        at the top-left. Run that *inside* a click and the target the caller chose from a
+        ``PointerSession.connect()`` sends the policy's Home chord (Cmd+H on the phone
+        rig) and re-anchors the pointer at the top-left. Run that *inside* a click and the target the caller chose from a
         frame of the previous screen is meaningless: the tap would land on whatever the
         Home screen has there (2026-11-05, session 27e9ccc3: the first click of the run
         dismissed Settings; the detector then latched onto a Home-screen icon and the
@@ -953,7 +956,7 @@ class SessionTapController:
             None,
             "the HID sink rejected the absolute pointer report twice (amove/aclick): this"
             " firmware cannot place the pointer absolutely. Update the board firmware, or"
-            " run `artemis ios-smoke` to see the capability probe",
+            " run `artemis rig-smoke` to see the capability probe",
             "absolute_unavailable",
         )
 

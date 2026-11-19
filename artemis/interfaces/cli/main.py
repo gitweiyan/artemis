@@ -59,10 +59,18 @@ app.command(name="status", help="Display Artemis Web UI & server status.")(statu
 app.command(name="run", help="Execute an autonomous task on a mobile device.")(run_command)
 app.command(
     name="ios-smoke",
-    help="Smoke-test the iOS UVC + ESP32 HID rig (no LLM, no plan).",
+    help="Smoke-test the UVC + ESP32 HID rig (alias: rig-smoke).",
+)(ios_smoke_command)
+app.command(
+    name="rig-smoke",
+    help="Smoke-test the UVC + ESP32 HID rig (no LLM, no plan).",
 )(ios_smoke_command)
 app.command(
     name="ios-calibrate",
+    help="Measure this rig's pointer gain (alias: rig-calibrate).",
+)(ios_calibrate_command)
+app.command(
+    name="rig-calibrate",
     help="Measure this rig's pointer gain (small vs large moves) and print the env line.",
 )(ios_calibrate_command)
 app.command(name="init", help="Interactive quickstart wizard to configure API keys & device.")(

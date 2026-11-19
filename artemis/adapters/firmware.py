@@ -258,6 +258,8 @@ def parse_usb_info(text: str) -> FirmwareInfo:
     keyboard = fields.get("keyboard") == "1"
     touch = fields.get("touch") == "1"
     bci = fields.get("bci") == "1"
+    #: ``ios`` is the legacy firmware-mode spelling for “mouse + keyboard, no digitizer”
+    #: (the build a phone rig and a desktop rig share); keep parsing it for board compat.
     mode = fields.get("mode") or ("bci" if bci else "composite" if touch else "ios")
     features: set[str] = set()
     if mounted:

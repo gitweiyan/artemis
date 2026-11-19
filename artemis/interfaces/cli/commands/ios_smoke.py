@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""``artemis ios-smoke``: prove the iOS rig before blaming the agent.
+"""``artemis rig-smoke`` (alias: ``ios-smoke``): prove the rig before blaming the agent.
 
 Runs the same chain a task run uses — UVC frame, OCR locate, pointer precheck, HID
 tap — with no LLM and no plan. Exits non-zero on the first broken stage so it can gate

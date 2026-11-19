@@ -60,3 +60,16 @@ def test_ios_smoke_cli_passes_the_port_hint_to_the_resolver():
 
     assert result.exit_code == 0, result.output
     assert resolver.call_args.kwargs["port_hint"] == "1-2.4"
+
+
+def test_rig_commands_are_registered_alongside_the_ios_names():
+    names = {command.name for command in app.registered_commands}
+
+    assert {"ios-smoke", "rig-smoke", "ios-calibrate", "rig-calibrate"} <= names
+
+
+def test_rig_smoke_help_does_not_touch_hardware():
+    result = CliRunner().invoke(app, ["rig-smoke", "--help"])
+
+    assert result.exit_code == 0
+    assert "UVC" in result.stdout

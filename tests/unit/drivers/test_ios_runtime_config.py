@@ -46,7 +46,7 @@ def test_a_missing_port_names_the_setting():
 
     message = str(excinfo.value)
     assert "ARTEMIS_ESP32_PORT" in message
-    assert "iOS" in message
+    assert "UVC + HID" in message
 
 
 @pytest.mark.parametrize(
@@ -169,3 +169,71 @@ def test_invalid_profile_config_is_an_error_not_a_silent_hint(tmp_path, monkeypa
 
     with pytest.raises(IosConfigError, match="uvc_port_hint"):
         IosRuntimeConfig.from_env({"ARTEMIS_ESP32_PORT": "/dev/fake"})
+
+
+def test_neutral_env_names_drive_the_same_config():
+    config = IosRuntimeConfig.from_env(
+        {
+            "ARTEMIS_ESP32_PORT": "/dev/fake",
+            "ARTEMIS_UVC_HID_SCREEN_SIZE": "1170x2532",
+            "ARTEMIS_UVC_HID_POINTER_GAIN": "2,1.5",
+            "ARTEMIS_UVC_HID_OCR": "0",
+            "ARTEMIS_UVC_HID_CAPTURE": "stream",
+        }
+    )
+
+    assert config.screen_size == (1170, 2532)
+    assert config.pointer_gain == (2.0, 1.5)
+    assert config.enable_ocr is False
+    assert config.capture_mode == "stream"
+
+
+def test_the_neutral_env_name_wins_over_the_legacy_one():
+    config = IosRuntimeConfig.from_env(
+        {
+            "ARTEMIS_ESP32_PORT": "/dev/fake",
+            "ARTEMIS_IOS_SCREEN_SIZE": "1080x2400",
+            "ARTEMIS_UVC_HID_SCREEN_SIZE": "1170x2532",
+        }
+    )
+
+    assert config.screen_size == (1170, 2532)
+
+
+@pytest.mark.parametrize(
+    "env,needle",
+    [
+        ({"ARTEMIS_UVC_HID_SCREEN_SIZE": "1080by2400"}, "ARTEMIS_UVC_HID_SCREEN_SIZE"),
+        ({"ARTEMIS_UVC_HID_CAPTURE": "hologram"}, "ARTEMIS_UVC_HID_CAPTURE"),
+    ],
+)
+def test_bad_neutral_values_name_the_neutral_setting(env, needle):
+    with pytest.raises(IosConfigError) as excinfo:
+        IosRuntimeConfig.from_env({"ARTEMIS_ESP32_PORT": "/dev/fake", **env})
+
+    assert needle in str(excinfo.value)
+
+
+def test_capture_mode_helper_reads_both_names():
+    from artemis.drivers.ios.config import capture_mode_from_env
+
+    assert capture_mode_from_env({"ARTEMIS_UVC_HID_CAPTURE": "stream"}) == "stream"
+    assert capture_mode_from_env({"ARTEMIS_IOS_CAPTURE": "stream"}) == "stream"
+    assert (
+        capture_mode_from_env(
+            {"ARTEMIS_IOS_CAPTURE": "frame", "ARTEMIS_UVC_HID_CAPTURE": "stream"}
+        )
+        == "stream"
+    )
+    assert capture_mode_from_env({}) == "frame"
+
+    with pytest.raises(IosConfigError):
+        capture_mode_from_env({"ARTEMIS_UVC_HID_CAPTURE": "hologram"})
+
+
+def test_camera_helper_reads_both_names():
+    from artemis.drivers.ios.config import camera_available_from_env
+
+    assert camera_available_from_env({"ARTEMIS_CAMERA": "1"}) is True
+    assert camera_available_from_env({"ARTEMIS_IOS_CAMERA": "1"}) is True
+    assert camera_available_from_env({}) is False

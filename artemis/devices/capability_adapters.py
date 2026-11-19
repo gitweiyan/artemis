@@ -17,6 +17,7 @@ __all__ = [
     "build_mock_profile",
     "ios_adapters",
     "mock_adapters",
+    "uvc_hid_adapters",
 ]
 
 
@@ -47,7 +48,12 @@ def android_adapters():
     )
 
 
-def ios_adapters():
+def uvc_hid_adapters():
+    """The external UVC+HID rig adapter trio (ADR-016 PR-3b).
+
+    One capture card and one ESP32 HID board serve any target family that a
+    Profile wires them to; the trio is a topology, not an iOS property.
+    """
     from artemis.devices.registry import AdapterFactory
 
     return (
@@ -74,6 +80,11 @@ def ios_adapters():
             _manifest("serial.command", CapabilityId.SERIAL_COMMAND),
         ),
     )
+
+
+def ios_adapters():
+    """Compat alias: the same trio, under its historical name."""
+    return uvc_hid_adapters()
 
 
 def mock_adapters():
