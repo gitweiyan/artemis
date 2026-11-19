@@ -270,6 +270,12 @@ DeviceProfile uvc_hid  scope={ios, macos}
   windowed desktop (`DESKTOP_POLICY`) asks for neither and pays nothing.
 - **Compat entries kept:** `build_ios_uvc_session` (CLI, calibrate, tests),
   `build_ios_profile`, `build_macos_profile`, `IOSUvcHidDriver`, `ios.uvc_hid`.
+- **Prompt guidance is Profile data (P3, ADR-010 D7).** `agents/ios_shortcuts.py` is
+  gone: the one copy of the iOS keyboard doctrine lives in
+  `drivers/ios/extension.py` and arrives as `PromptGuidance` on the session. L2 keeps
+  a single renderer, `agents/prompt_assembly.append_platform_guidance(prompt, ctx)`,
+  which appends whatever the session installed and nothing when nothing was installed.
+  There is no `if platform == "ios"` left in the prompt path.
 
 ## 3. Current completion status
 

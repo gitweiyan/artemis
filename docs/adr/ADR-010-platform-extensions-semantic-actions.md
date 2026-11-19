@@ -1,6 +1,6 @@
 # ADR-010: Platform Extensions, Semantic Actions and Locator Plugins
 
-- **Status:** Accepted
+- **Status:** Accepted (D7 已于 2026-11-19 完整落地：`agents/ios_shortcuts.py` 已删除，L2 只渲染 Profile guidance)
 - **Date:** 2026-11-10
 - **Owners:** ARTEMIS architecture maintainers
 - **Blocks:** Phase 4.3（iOS Platform Extension 抽取）；Phase 7/8 的 macOS/TV 语义动作
@@ -127,6 +127,7 @@ class PlatformExtension:
 | `TargetAdjuster` | 定位后几何修正（标签→图标） | iOS `icon_above_label`（`perception/ios_targets.py`） |
 | `TargetLocator` | `locate(frame, query) -> Target` | LocateAnything（`reflex/locate_anything.py`）、OCR |
 | `PromptGuidance` | 结构化 guidance 段 | `IOS_KEYBOARD_GUIDANCE`（`agents/ios_shortcuts.py`） |
+| | | **2026-11-19：** 已迁移到 `drivers/ios/extension.py` 的 `_IOS_PROMPT_SECTION`；L2 只剩 `agents/prompt_assembly.append_platform_guidance` |
 | `PermissionChecks` | 权限/校准/健康提示 | macOS Screen Recording/Accessibility、iOS AssistiveTouch |
 
 ### D3 — 语义动作映射

@@ -21,7 +21,7 @@ from langchain_core.messages import HumanMessage, SystemMessage, ToolMessage
 from langchain_core.tools import BaseTool
 from pydantic import BaseModel, Field
 
-from artemis.agents.ios_shortcuts import append_ios_shortcuts
+from artemis.agents.prompt_assembly import append_platform_guidance
 from artemis.context import ArtemisContext
 from artemis.data_engine.trace import CURRENT_TRACE_ID, TraceSpan, trace
 from artemis.graph.state import State
@@ -153,7 +153,7 @@ async def run_async_planner_validation(
             midway_checks=midway,
             final_check=final,
         )
-        system_message = append_ios_shortcuts(system_message, ctx)
+        system_message = append_platform_guidance(system_message, ctx)
 
         history_str = "No history available."
         if ctx.data_engine:
@@ -238,7 +238,7 @@ class PlannerNode:
             midway_checks=midway,
             final_check=final,
         )
-        system_message = append_ios_shortcuts(system_message, self.ctx)
+        system_message = append_platform_guidance(system_message, self.ctx)
 
         # Get screenshot
         screenshot_b64 = None

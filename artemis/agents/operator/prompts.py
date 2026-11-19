@@ -38,8 +38,8 @@ from third_party.mobile_use.utils.logger import get_logger
 logger = get_logger(__name__)
 
 
-from artemis.agents.ios_shortcuts import append_ios_shortcuts
 from artemis.agents.prompt_assembly import (
+    append_platform_guidance,
     platform_prompt_vars,
     render_tool_enum,
     resolve_available,
@@ -332,7 +332,7 @@ def render_transcript_static_system(
         **platform_prompt_vars(ctx),
         **_grammar_render_context(ctx),
     )
-    return append_ios_shortcuts(rendered, ctx)
+    return append_platform_guidance(rendered, ctx)
 
 
 def _legacy_elapsed_suffix(ctx: ArtemisContext | None) -> str:
@@ -375,7 +375,7 @@ class TemplatePromptComponent(PromptComponent):
             max_tool_calls=OPERATOR_MAX_TOOL_ITERATIONS,
             **_grammar_render_context(ctx),
         )
-        full_prompt = append_ios_shortcuts(full_prompt, ctx)
+        full_prompt = append_platform_guidance(full_prompt, ctx)
 
         parts = full_prompt.split("# CURRENT OBSERVATION")
         builder.add_system_text(parts[0] + f"# CURRENT OBSERVATION{_legacy_elapsed_suffix(ctx)}\n")

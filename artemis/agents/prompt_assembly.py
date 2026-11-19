@@ -30,7 +30,37 @@ definition of "an unimplemented tool must cost the model nothing".
 
 from collections.abc import Iterable, Sequence, Set
 
-__all__ = ["gate_segment", "platform_prompt_vars", "render_tool_enum", "resolve_available"]
+__all__ = [
+    "append_platform_guidance",
+    "gate_segment",
+    "platform_prompt_vars",
+    "render_tool_enum",
+    "resolve_available",
+]
+
+
+def append_platform_guidance(prompt: str, ctx) -> str:
+    """Append the Profile's prompt guidance once (ADR-010 D7).
+
+    The guidance is data: the session's Platform Extension supplies the sections and
+    L2 only renders them. A target whose Profile installs no guidance — and a context
+    with no device session at all — leaves the prompt untouched, so L2 never needs to
+    know which platform it is talking to.
+    """
+
+    from artemis.core.platform_extension import extension_from_context
+
+    extension = extension_from_context(ctx)
+    guidance = getattr(extension, "prompt_guidance", None) if extension is not None else None
+    if guidance is None:
+        return prompt
+    marker = f"<!-- platform-extension:{guidance.guidance_id} -->"
+    if marker in prompt:
+        return prompt
+    rendered = "\n\n".join(
+        f"## {section.title}\n{section.body}" for section in guidance.sections
+    )
+    return prompt.rstrip() + "\n\n" + marker + "\n\n" + rendered
 
 
 def render_tool_enum(

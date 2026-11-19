@@ -56,14 +56,13 @@ from langchain_core.messages import (
     ToolMessage,
 )
 
-from artemis.agents.prompt_assembly import platform_prompt_vars
+from artemis.agents.prompt_assembly import append_platform_guidance, platform_prompt_vars
 from artemis.agents.flash.no_op import (
     SAME_SCREEN_MAX_DHASH_DISTANCE,
     NoOpTracker,
     NoOpVerdict,
 )
 from artemis.agents.flash.summarizer import VisualStepSummarizer, build_focus_context
-from artemis.agents.ios_shortcuts import append_ios_shortcuts
 from artemis.agents.operator.prompts import REASONING_REMINDER, UserGuidance, render_user_guidance
 from artemis.agents.validator.tool_declarations import (
     ASK_EXPLORER_TOOL,
@@ -379,7 +378,7 @@ class FlashRunner:
             available_tools=available_tools,
             **platform_prompt_vars(self.ctx),
         )
-        return append_ios_shortcuts(rendered, self.ctx)
+        return append_platform_guidance(rendered, self.ctx)
 
     # ------------------------------------------------------------------
     # Per-turn helpers (observe / think)

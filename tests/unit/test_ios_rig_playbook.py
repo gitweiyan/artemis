@@ -82,12 +82,17 @@ def test_the_back_gesture_is_backed_by_code_and_documented_in_both_live_channels
     A prose-only lesson is debt: this pins the code constant as well as the two
     places an agent actually reads before deciding to hunt for a back arrow.
     """
-    from artemis.agents.ios_shortcuts import IOS_KEYBOARD_GUIDANCE
+    from types import SimpleNamespace
+
     from artemis.control.ios_hid import BACK_SWIPE_END_RATIO
+    from artemis.drivers.ios.extension import IOSPlatformExtension
+
+    extension = IOSPlatformExtension.build(SimpleNamespace(name="hid"))
+    guidance = "\n".join(section.body for section in extension.prompt_guidance.sections)
 
     text = PLAYBOOK.read_text(encoding="utf-8")
     assert "go_back" in text
     assert "左边缘" in text
-    assert "BACK" in IOS_KEYBOARD_GUIDANCE
-    assert "edge" in IOS_KEYBOARD_GUIDANCE.lower()
+    assert "BACK" in guidance
+    assert "edge" in guidance.lower()
     assert BACK_SWIPE_END_RATIO > 1 / 3, "the drag must pass the pop threshold"

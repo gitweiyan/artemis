@@ -37,8 +37,8 @@ __all__ = [
     "build_ios_extension",
 ]
 
-# Transitional copy of the legacy guidance data, so the Profile path keeps the full
-# keyboard rules while `agents/ios_shortcuts.py` remains the Phase 9-A fallback.
+# The keyboard rules are Profile data: `drivers/ios/extension.py` owns the one copy and
+# injects it through `PromptGuidance` (ADR-010 D7).
 _IOS_PROMPT_BODY = """## iOS: keyboard before pointer
 
 On iOS, prefer the keyboard/Full Keyboard Access over the relative mouse. Use the

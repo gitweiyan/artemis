@@ -139,3 +139,41 @@ def test_a_locator_is_exposed_as_the_grounding_port_and_capability():
     assert extension.supports(CapabilityId.GROUNDING_LOCATE)
     assert extension.grounding is locator
     assert extension.require("grounding") is locator
+
+
+# --- the keyboard doctrine is Profile data, asserted where it is authored (ADR-010 D7) --
+
+
+def test_the_ios_guidance_carries_the_keyboard_doctrine():
+    """Moved here from the deleted L2 copy: the text is the extension's, so its rules
+    are pinned next to the code that owns them."""
+
+    from artemis.drivers.ios.extension import IOSPlatformExtension
+
+    extension = IOSPlatformExtension.build(SimpleNamespace(name="hid"))
+    body = "\n".join(
+        section.body for section in extension.prompt_guidance.sections
+    )
+
+    assert "keyboard before pointer" in body
+    assert "Cmd+Space" in body and "Cmd+H" in body
+    assert "Shift+Tab" in body
+    assert "pinyin" in body, "iOS app names are typed with an ASCII-only keyboard"
+    assert "focused search/text field" in body
+    # No Globe/Fn chord is sendable from the ESP32 HID keyboard, so the prompt must not
+    # advertise the Full Keyboard Access command table as executable.
+    assert "Globe" not in body
+
+
+def test_the_spotlight_shortcut_names_the_tool_that_launches():
+    """Cmd+Space reads like an approved launch route; the line must point at
+    manage_app (2026-11-06 milk-cha: the model launched Taobao twice with it)."""
+
+    from artemis.drivers.ios.extension import IOSPlatformExtension
+
+    extension = IOSPlatformExtension.build(SimpleNamespace(name="hid"))
+    body = "\n".join(section.body for section in extension.prompt_guidance.sections)
+    line = next(line for line in body.splitlines() if "Cmd+Space" in line)
+
+    assert "manage_app" in line
+    assert "search" in line.lower()
