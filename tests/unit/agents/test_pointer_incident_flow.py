@@ -30,6 +30,7 @@ import pytest
 from artemis.agents.validator.categories import ValidationErrorCategory
 from artemis.agents.validator.validator import ValidatorNode
 from artemis.context import ArtemisContext
+from artemis.actions.results import ToolExecutionResult
 from artemis.mcp.action_types import ActionCode, ActionResult
 
 
@@ -41,41 +42,51 @@ class DummyState:
         self.open_incident = None
 
 
-class PointerIncidentSession:
-    """A session whose click fails with a structured driver incident."""
+class PointerIncidentService:
+    """An action service whose click comes back with a structured driver incident."""
 
     def __init__(self, incident="pointer_missing", ok=False):
-        self.started = True
         self.incident = incident
         self.ok = ok
         self.calls = []
-        self.screenshot = "ZHVtbXlfZGF0YQ=="
-        self.hierarchy = []
+        self.metrics: dict | None = None
 
-    async def call(self, name, args):
+    async def execute(self, name, args, tool_call_id="", state=None, **kwargs):
         self.calls.append((name, args))
-        if name == "click":
-            return ActionResult(
-                ok=self.ok,
-                code=ActionCode.OK if self.ok else ActionCode.DEVICE_ERROR,
-                action=name,
-                message="Error executing click: Tap failed at (540, 1200)",
-                detail="pointer not detected before click; refusing to click",
-                incident=None if self.ok else self.incident,
-            )
-        return ActionResult(ok=True, code=ActionCode.OK, action=name, message="")
+        ok = self.ok or name != "click"
+        metadata: dict = {"incident": None if ok else self.incident}
+        if self.metrics:
+            metadata["action_metrics"] = self.metrics
+        return ToolExecutionResult(
+            tool_call_id=tool_call_id or "test-call",
+            tool_name=name,
+            status="success" if ok else "error",
+            text_summary="Error executing click: Tap failed at (540, 1200)",
+            metadata=metadata,
+        )
 
     def calls_for(self, name):
         return [args for n, args in self.calls if n == name]
 
-    async def screenshot_b64(self, timeout=None):
-        return self.screenshot
-
-    async def ui_hierarchy(self, timeout=None):
-        return self.hierarchy
-
-    async def aclose(self):
+    async def close(self):
         pass
+
+
+class FakeObservationPort:
+    def __init__(self):
+        self.screenshot = "ZHVtbXlfZGF0YQ=="
+        self.hierarchy: list = []
+
+    async def screen_data(self):
+        return SimpleNamespace(screenshot_base64=self.screenshot, ui_elements=self.hierarchy)
+
+    async def observe(self, settle_ms: int = 400, ocr_results=None):
+        return (
+            SimpleNamespace(
+                ok=False, screenshot_path=None, elements_text=None, hierarchy_ok=False, elements=[]
+            ),
+            None,
+        )
 
 
 @pytest.fixture
@@ -93,6 +104,7 @@ def mock_context(tmp_path):
     ctx.data_engine.base_dir = tmp_path
     ctx.data_engine.get_relative_time.return_value = 1.0
     ctx.device = SimpleNamespace(device_width=1080, device_height=2400)
+    ctx.observation_port = FakeObservationPort()
     return ctx
 
 
@@ -117,7 +129,7 @@ async def _run(node, state, session):
 async def test_pointer_missing_opens_a_classified_incident_without_retrying(
     mock_context, temp_screenshot
 ):
-    session = PointerIncidentSession("pointer_missing")
+    session = PointerIncidentService("pointer_missing")
     decisions = json.dumps(
         [{"action": "tap", "normalized_coordinates": [500, 500], "coordinates": [540, 1200]}]
     )
@@ -141,7 +153,7 @@ async def test_pointer_missing_opens_a_classified_incident_without_retrying(
 
 @pytest.mark.asyncio
 async def test_no_effect_incident_is_reported_as_no_effect(mock_context, temp_screenshot):
-    session = PointerIncidentSession("no_effect")
+    session = PointerIncidentService("no_effect")
     decisions = json.dumps([{"action": "tap", "normalized_coordinates": [500, 500]}])
     state = DummyState(decisions, temp_screenshot)
 
@@ -153,19 +165,17 @@ async def test_no_effect_incident_is_reported_as_no_effect(mock_context, temp_sc
 
 @pytest.mark.asyncio
 async def test_android_style_failure_still_opens_a_general_incident(mock_context, temp_screenshot):
-    class _NoIncidentSession(PointerIncidentSession):
-        async def call(self, name, args):
+    class _NoIncidentService(PointerIncidentService):
+        async def execute(self, name, args, tool_call_id="", state=None, **kwargs):
             self.calls.append((name, args))
-            if name == "click":
-                return ActionResult(
-                    ok=False,
-                    code=ActionCode.TARGET_NOT_FOUND,
-                    action=name,
-                    message="Error: Target not found",
-                )
-            return ActionResult(ok=True, code=ActionCode.OK, action=name, message="")
+            return ToolExecutionResult(
+                tool_call_id=tool_call_id or "test-call",
+                tool_name=name,
+                status="error" if name == "click" else "success",
+                text_summary="Error: Target not found" if name == "click" else "",
+            )
 
-    session = _NoIncidentSession()
+    session = _NoIncidentService()
     decisions = json.dumps([{"action": "tap", "normalized_coordinates": [500, 500]}])
     state = DummyState(decisions, temp_screenshot)
 
@@ -179,12 +189,10 @@ async def test_android_style_failure_still_opens_a_general_incident(mock_context
 
 @pytest.mark.asyncio
 async def test_the_incident_evidence_carries_the_action_metrics(mock_context, temp_screenshot):
-    class WithMetrics(PointerIncidentSession):
-        async def call(self, name, args):
-            result = await super().call(name, args)
-            if name == "click":
-                return result.model_copy(update={"metrics": {"error_px": 21.0, "frame_age_s": 0.4}})
-            return result
+    class WithMetrics(PointerIncidentService):
+        async def execute(self, name, args, tool_call_id="", state=None, **kwargs):
+            self.metrics = {"error_px": 21.0, "frame_age_s": 0.4} if name == "click" else None
+            return await super().execute(name, args, tool_call_id, state, **kwargs)
 
     session = WithMetrics()
     decisions = json.dumps([{"action": "tap", "normalized_coordinates": [500, 500]}])

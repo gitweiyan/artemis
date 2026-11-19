@@ -191,15 +191,19 @@ def test_opt_in_post_verification_records_the_gate_decision():
             self.request = request
             return GateDecision(False, "no_effect", "nothing changed", {})
 
-    class Session:
-        async def screenshot_b64(self):
+    class Port:
+        async def screen_data(self):
             from base64 import b64encode
+            from types import SimpleNamespace
 
-            return b64encode(_png((0, 0, 0))).decode()
+            return SimpleNamespace(screenshot_base64=b64encode(_png((0, 0, 0))).decode())
 
     gate = Gate()
     node = SimpleNamespace(
-        ctx=SimpleNamespace(device=SimpleNamespace(device_width=1000, device_height=1000)),
+        ctx=SimpleNamespace(
+            device=SimpleNamespace(device_width=1000, device_height=1000),
+            observation_port=Port(),
+        ),
         safety_gate=gate,
     )
     outcome = _ActionOutcome(action_item={"action": "tap"})
@@ -208,7 +212,7 @@ def test_opt_in_post_verification_records_the_gate_decision():
     asyncio.run(
         _verify_after(
             node,
-            Session(),
+            object(),
             outcome,
             __import__("base64").b64encode(_png((0, 0, 0))).decode(),
             action,
@@ -253,19 +257,22 @@ def test_high_value_launch_verifies_by_default_and_blocks_no_effect():
         async def verify(self, request, result):
             return GateDecision(False, "no_effect", "launch did not change the screen")
 
-    class Session:
-        async def screenshot_b64(self):
-            return b64encode(_png((0, 0, 0))).decode()
+    class Port:
+        async def screen_data(self):
+            return SimpleNamespace(screenshot_base64=b64encode(_png((0, 0, 0))).decode())
 
     node = SimpleNamespace(
-        ctx=SimpleNamespace(device=SimpleNamespace(device_width=1000, device_height=1000)),
+        ctx=SimpleNamespace(
+            device=SimpleNamespace(device_width=1000, device_height=1000),
+            observation_port=Port(),
+        ),
         safety_gate=Gate(),
     )
     outcome = _ActionOutcome(action_item={"action": "launch_app"})
     action = {"action": "launch_app", "app_name": "Settings"}
     before = b64encode(_png((0, 0, 0))).decode()
 
-    asyncio.run(_verify_after(node, Session(), outcome, before, action))
+    asyncio.run(_verify_after(node, object(), outcome, before, action))
 
     assert outcome.success is False
     assert action["post_verification"]["incident"] == "no_effect"

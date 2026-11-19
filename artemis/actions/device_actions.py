@@ -32,8 +32,10 @@ through ``ToolFailure`` or an explicit status.
 
 import ast
 import asyncio
+import contextlib
 import hashlib
 import json
+import time
 import uuid
 from pathlib import Path
 from typing import Any
@@ -68,6 +70,21 @@ _POINT_TARGET_ACTIONS: frozenset[str] = frozenset({"click", "long_press", "input
 
 class _ArgError(ValueError):
     """Argument-translation failure whose message is already fully formatted."""
+
+
+@contextlib.contextmanager
+def _timed(timings: dict[str, float], key: str):
+    """Record one phase's wall time; never swallows the phase's exception (I9).
+
+    A tap that takes 10 s has to say which of locate / dispatch / observe owns them,
+    or the next optimisation is a guess.
+    """
+
+    started = time.monotonic()
+    try:
+        yield
+    finally:
+        timings[key] = round((time.monotonic() - started) * 1000.0, 1)
 
 
 class DeviceActionService:
@@ -165,6 +182,7 @@ class DeviceActionService:
         span.payload = {"args": args, "action_id": action_id, "attempt": attempt}
 
         message = ""
+        timings: dict[str, float] = {}
         res: ActionResult | None = None
         receipt: ActionReceipt | None = None
         legacy_execution = False
@@ -177,7 +195,10 @@ class DeviceActionService:
         with span:
             try:
                 session = await self._session_or_start()
-                args, locate_record = await self._locate_coordinate_target(raw_name, args, state)
+                with _timed(timings, "locate_ms"):
+                    args, locate_record = await self._locate_coordinate_target(
+                        raw_name, args, state
+                    )
                 wire_name, wire_args, finalize, target_semantics = self._translate(
                     raw_name, args, state, index_elements=index_elements
                 )
@@ -190,37 +211,39 @@ class DeviceActionService:
                     target_coordinates = wire_args.get("target")
                 extension = raw_name not in (REQUIRED_ACTIONS | OPTIONAL_ACTIONS)
 
-                if extension:
-                    raw_result = await session.call_raw(wire_name, wire_args)
-                    message = next(
-                        (b.text for b in raw_result.content if getattr(b, "type", "") == "text"),
-                        f"Extension tool '{raw_name}' completed.",
-                    )
-                    res = ActionResult.success(raw_name, message)
-                    legacy_execution = True
-                else:
-                    if hasattr(session, "dispatch"):
-                        command = ActionCommand(
-                            command_id=action_id,
-                            intent_id=action_id,
-                            attempt=attempt,
-                            adapter_id=wire_name,
-                            parameters=dict(wire_args),
+                with _timed(timings, "dispatch_ms"):
+                    if extension:
+                        raw_result = await session.call_raw(wire_name, wire_args)
+                        message = next(
+                            (b.text for b in raw_result.content if getattr(b, "type", "") == "text"),
+                            f"Extension tool '{raw_name}' completed.",
                         )
-                        dispatched = await session.dispatch(command)
-                        if isinstance(dispatched, ActionDispatchResult):
-                            receipt = dispatched.receipt
-                            res = dispatched.result
-                        else:  # compatibility with an older adapter
-                            res = dispatched
-                            legacy_execution = True
-                    else:
-                        res = await session.call(wire_name, wire_args)
+                        res = ActionResult.success(raw_name, message)
                         legacy_execution = True
-                    message = finalize(res) if finalize else res.message
+                    else:
+                        if hasattr(session, "dispatch"):
+                            command = ActionCommand(
+                                command_id=action_id,
+                                intent_id=action_id,
+                                attempt=attempt,
+                                adapter_id=wire_name,
+                                parameters=dict(wire_args),
+                            )
+                            dispatched = await session.dispatch(command)
+                            if isinstance(dispatched, ActionDispatchResult):
+                                receipt = dispatched.receipt
+                                res = dispatched.result
+                            else:  # compatibility with an older adapter
+                                res = dispatched
+                                legacy_execution = True
+                        else:
+                            res = await session.call(wire_name, wire_args)
+                            legacy_execution = True
+                        message = finalize(res) if finalize else res.message
 
                 if res.ok or self._observe_despite_failure(raw_name, res):
-                    obs = await self.observe(settle_ms=400)
+                    with _timed(timings, "observe_ms"):
+                        obs = await self.observe(settle_ms=400)
                     if obs.ok:
                         shot_path = obs.screenshot_path
                         xml_list = obs.elements_text
@@ -285,6 +308,12 @@ class DeviceActionService:
             if status == "error":
                 span.status = "failed"
                 span.error = message
+            span.payload["timings_ms"] = dict(timings)
+            logger.info(
+                f"[{raw_name}] timings: locate={timings.get('locate_ms', 0):.0f}ms"
+                f" dispatch={timings.get('dispatch_ms', 0):.0f}ms"
+                f" observe={timings.get('observe_ms', 0):.0f}ms"
+            )
 
         return ToolExecutionResult(
             tool_call_id=tool_call_id,
@@ -304,6 +333,7 @@ class DeviceActionService:
                 # and why it refused: recorded by both profiles, not just the Validator.
                 "incident": getattr(res, "incident", None),
                 "action_metrics": getattr(res, "metrics", None),
+                "action_timings": dict(timings),
                 "action_id": action_id,
                 "action_attempt": attempt,
                 "action_state": action_state,

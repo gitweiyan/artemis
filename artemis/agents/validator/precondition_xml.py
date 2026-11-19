@@ -112,21 +112,28 @@ def _resolve_screen_dims(ctx: ArtemisContext, state: State | None) -> tuple[int,
     return width, height
 
 
-async def _fetch_live_elements(session):
-    """Pulls the live XML tree with a strict timeout.
+async def _fetch_live_elements(port):
+    """Pulls the live UI tree through the observation port (ADR-013/ADR-017).
 
     Returns ``(elements, None)`` on success, or ``(None, (False, category,
-    reason))`` when the check should be bypassed to Pixel-based validation.
+    reason))`` when the check should be bypassed to Pixel-based validation. A target
+    without a tree (UVC/HID desktop) returns an empty list, which is the same bypass.
     """
+    if port is None:
+        return None, (
+            False,
+            ValidationErrorCategory.XML_BYPASSED,
+            "no ObservationPort composed; XML validation unavailable",
+        )
     try:
         try:
-            # The timeout must ride inside the session (MCP read timeout), never an
-            # outer asyncio.wait_for: cancelling call_tool mid-flight corrupts the
-            # in-memory transport and bricks the session for all later callers.
-            elements = await session.ui_hierarchy(timeout=VALIDATOR_UI_HIERARCHY_TIMEOUT)
+            data = await asyncio.wait_for(
+                port.screen_data(), timeout=VALIDATOR_UI_HIERARCHY_TIMEOUT
+            )
+            elements = list(getattr(data, "ui_elements", None) or [])
         except Exception as e:
             logger.warning(
-                f"Failed to get live XML via MCP: {e!r}. Falling back to Pixel-based validation."
+                f"Failed to get the live UI tree: {e!r}. Falling back to Pixel-based validation."
             )
             return None, (
                 False,
@@ -591,7 +598,7 @@ async def validate_action_precondition_single(
     )
 
     # 3. Pull live XML tree with strict timeout to avoid hanging the execution flow
-    elements, bypass = await _fetch_live_elements(session)
+    elements, bypass = await _fetch_live_elements(getattr(ctx, "observation_port", None))
     if bypass is not None:
         return bypass
 

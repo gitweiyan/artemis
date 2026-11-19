@@ -28,7 +28,7 @@ from artemis.agents.validator.categories import ValidationErrorCategory
 from artemis.context import ArtemisContext
 from artemis.graph.state import State
 from artemis.actions.names import to_canonical_call
-from artemis.actions.session import ActionSession
+from artemis.actions.service import ActionService
 from third_party.mobile_use.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -107,14 +107,18 @@ async def read_initial_screenshot(state: State) -> tuple[str, str | None]:
 
 
 async def exec_action(
-    ctx: ArtemisContext, session: ActionSession, action_item: dict
+    ctx: ArtemisContext,
+    service: ActionService,
+    action_item: dict,
+    state: State | None = None,
 ) -> tuple[bool, str]:
-    """Executes one Operator action item through the unified action session.
+    """Executes one Operator action item through the L3 action service (ADR-017).
 
     The Operator's internal verbs (tap, long_press_on, focus_and_input_text, ...)
-    are translated to canonical tool calls in ``to_canonical_call`` using the
-    ``normalized_coordinates`` the Operator already computed. Success comes from
-    the structured ``ActionResult.ok`` -- no string parsing.
+    are translated to canonical tool calls in ``to_canonical_call``; the service
+    performs the semantic translation, dispatches through its Port and returns a
+    ``ToolExecutionResult`` carrying the receipt, metrics and incident. Success
+    comes from ``status`` -- no string parsing, and no MCP vocabulary.
     """
     action_name = action_item.get("action")
     action_id = action_item.setdefault("action_id", uuid.uuid4().hex)
@@ -135,28 +139,36 @@ async def exec_action(
         return False, str(e)
 
     try:
-        res = await session.call(tool_name, wire_args)
+        result = await service.execute(tool_name, wire_args, action_id, state)
     except Exception as e:
-        return False, f"MCP call failed: {e}"
+        return False, f"Action dispatch failed: {e}"
+    metadata = dict(getattr(result, "metadata", None) or {})
+    ok = str(getattr(result, "status", "")) == "success"
+    message = str(getattr(result, "text_summary", "") or "")
+    metrics = metadata.get("action_metrics")
+    incident = metadata.get("incident")
 
     # A driver that knows why a tap failed (relative pointer platforms) returns a
     # structured incident. Record it on the action item so the execution loop can open
     # the matching incident and the trace keeps the evidence. Platforms that report
     # nothing leave the action item byte-identical to before.
-    action_item["action_state"] = "adapter_acknowledged" if res.ok else "unknown"
+    action_item["action_state"] = metadata.get("action_state") or (
+        "adapter_acknowledged" if ok else "unknown"
+    )
     action_item["action_id"] = action_id
     action_item["action_attempt"] = attempt
-    metrics = getattr(res, "metrics", None)
+    if metadata.get("action_receipt") is not None:
+        action_item["action_receipt"] = metadata["action_receipt"]
     if metrics:
         action_item["action_metrics"] = dict(metrics)
-    if getattr(res, "incident", None):
-        action_item["incident"] = res.incident
+    if incident:
+        action_item["incident"] = incident
         action_item["action_result"] = {
-            "ok": bool(res.ok),
+            "ok": ok,
             "action": tool_name,
-            "incident": res.incident,
-            "detail": getattr(res, "detail", None),
+            "incident": incident,
+            "detail": message or None,
             "metrics": dict(metrics) if metrics else None,
         }
 
-    return (True, "") if res.ok else (False, res.message)
+    return (True, "") if ok else (False, message)

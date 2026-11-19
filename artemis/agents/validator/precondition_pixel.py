@@ -35,6 +35,7 @@ from artemis.agents.validator.categories import ValidationErrorCategory
 from artemis.context import ArtemisContext
 from artemis.graph.state import State
 from artemis.services.llm import acomplete_structured
+from artemis.runtime import degradations
 from artemis.utils import visualization
 from third_party.mobile_use.llm_service import GetLLM
 from third_party.mobile_use.utils.logger import get_logger
@@ -165,8 +166,20 @@ def _build_messages(
     ]
 
 
+async def _live_screenshot(port) -> str | None:
+    """One live frame through the observation authority (ADR-013/ADR-017)."""
+
+    screen_data = getattr(port, "screen_data", None)
+    if not callable(screen_data):
+        return None
+    data = await screen_data()
+    # The observation-level ScreenData carries ``base64``; the driver-level one
+    # carries ``screenshot_base64``. Accept both, in that order.
+    return getattr(data, "base64", None) or getattr(data, "screenshot_base64", None) or None
+
+
 async def _run_attempt(
-    session,
+    port,
     llm,
     prompt: str,
     orig_crop_bytes: bytes,
@@ -183,14 +196,18 @@ async def _run_attempt(
     """
     # A. Take fresh live screenshot (captures state changes / dynamic loading settling)
     live_screenshot_b64 = None
+    failure: str = "the port returned no image"
     try:
-        live_screenshot_b64 = await session.screenshot_b64()
-        success_img = True
-    except Exception:
+        live_screenshot_b64 = await _live_screenshot(port)
+        success_img = bool(live_screenshot_b64)
+    except Exception as exc:  # noqa: BLE001 - reported below with its cause
         success_img, live_screenshot_b64 = False, None
+        failure = f"{type(exc).__name__}: {exc}"
 
     if not success_img or not live_screenshot_b64:
-        raise Exception("Failed to acquire live screenshot from controller/MCP tool.")
+        raise Exception(
+            f"Failed to acquire a live screenshot from the observation port ({failure})."
+        )
 
     # B. Decode and crop the live screen target
     live_bytes = base64.b64decode(live_screenshot_b64)
@@ -306,6 +323,7 @@ async def validate_action_precondition_pixel(
             orig_bytes, orig_coords, crop_size=None, dot_radius=15
         )
     except Exception as e:
+        degradations.record(ctx, degradations.PRECHECK_BYPASSED, "original crop")
         logger.error(f"Failed to prepare original crop for pixel safety net: {e}. Bypassing check.")
         return True, ValidationErrorCategory.PIXEL_BYPASSED, ""
 
@@ -313,6 +331,7 @@ async def validate_action_precondition_pixel(
     try:
         llm, prompt = _init_llm_and_prompt(ctx, get_llm_fn)
     except Exception as e:
+        degradations.record(ctx, degradations.PRECHECK_BYPASSED, "llm init")
         logger.error(f"Failed to initialize LLM/prompt for pixel safety net: {e}. Bypassing check.")
         return True, ValidationErrorCategory.PIXEL_BYPASSED, ""
 
@@ -322,7 +341,7 @@ async def validate_action_precondition_pixel(
         logger.info(f"Pre-execution pixel validation: Attempt {attempt}/{_MAX_ATTEMPTS}...")
         try:
             verdict = await _run_attempt(
-                session,
+                getattr(ctx, "observation_port", None),
                 llm,
                 prompt,
                 orig_crop_bytes,
@@ -341,6 +360,7 @@ async def validate_action_precondition_pixel(
             if attempt < _MAX_ATTEMPTS:
                 await asyncio.sleep(_RETRY_DELAY_SECONDS)
                 continue
+            degradations.record(ctx, degradations.PRECHECK_BYPASSED, f"attempts: {last_error}")
             logger.error(
                 "Pixel validation repeatedly failed with errors. Last"
                 f" error: {last_error}. Bypassing check to avoid"

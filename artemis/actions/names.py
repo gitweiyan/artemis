@@ -31,6 +31,20 @@ from typing import Any
 __all__ = ["OPERATOR_ACTION_TO_CANONICAL", "to_canonical_call"]
 
 #: Operator-internal action verb -> canonical tool name.
+def _with_description(args: dict[str, Any], action_item: dict[str, Any]) -> dict[str, Any]:
+    """Forward the model's own ``target_description`` (ADR-017).
+
+    ``ActionService`` demands it for every coordinate target ("what is the target, in a
+    few words"); the Validator's canonical call used to drop it, so fixing the execution
+    entry alone would still have failed every Pro tap.
+    """
+
+    description = str(action_item.get("target_description") or "").strip()
+    if description:
+        args["target_description"] = description
+    return args
+
+
 OPERATOR_ACTION_TO_CANONICAL: dict[str, str] = {
     "tap": "click",
     "long_press_on": "long_press",
@@ -91,22 +105,39 @@ def to_canonical_call(
         pair = _norm_pair(action_item, dims)
         if pair is None:
             raise ValueError("Invalid coords")
-        return "click", {
-            "target": [pair[0], pair[1]],
-            "times": action_item.get("times") or action_item.get("click_times") or 1,
-            "delay_ms": action_item.get("delay_ms") or action_item.get("delay") or 100,
-        }
+        return "click", _with_description(
+            {
+                "target": [pair[0], pair[1]],
+                "times": action_item.get("times") or action_item.get("click_times") or 1,
+                "delay_ms": action_item.get("delay_ms") or action_item.get("delay") or 100,
+            },
+            action_item,
+        )
 
     if verb == "long_press_on":
         pair = _norm_pair(action_item, dims)
         if pair is None:
             raise ValueError("Invalid coords")
-        return "long_press", {
-            "target": [pair[0], pair[1]],
-            "duration_ms": action_item.get("duration", 1000),
-        }
+        return "long_press", _with_description(
+            {
+                "target": [pair[0], pair[1]],
+                "duration_ms": action_item.get("duration", 1000),
+            },
+            action_item,
+        )
 
     if verb == "swipe":
+        # A directional swipe carries no target, so it owes no description: the
+        # service only demands one of a *coordinate* swipe. Translating "swipe up"
+        # into start/end made it a coordinate swipe and failed it (2026-11-18:
+        # steps 8/9/12 of session fb642efb).
+        direction = str(action_item.get("direction") or "").strip().lower()
+        described = bool(str(action_item.get("target_description") or "").strip())
+        if direction in ("up", "down", "left", "right") and not described:
+            return "swipe", {
+                "direction": direction,
+                "duration": action_item.get("duration", 400),
+            }
         coords = action_item.get("normalized_coordinates")
         if not (isinstance(coords, (list, tuple)) and len(coords) == 4):
             pixel = action_item.get("coordinates")
@@ -120,21 +151,27 @@ def to_canonical_call(
                 ]
             else:
                 raise ValueError("Invalid coords")
-        return "swipe", {
-            "start": [int(coords[0]), int(coords[1])],
-            "end": [int(coords[2]), int(coords[3])],
-            "duration_ms": action_item.get("duration", 400),
-        }
+        return "swipe", _with_description(
+            {
+                "start": [int(coords[0]), int(coords[1])],
+                "end": [int(coords[2]), int(coords[3])],
+                "duration_ms": action_item.get("duration", 400),
+            },
+            action_item,
+        )
 
     if verb == "focus_and_input_text":
         pair = _norm_pair(action_item, dims)
         if pair is None:
             raise ValueError("Invalid coords")
-        return "input_text", {
-            "text": action_item.get("text", ""),
-            "target": [pair[0], pair[1]],
-            "clear_exist": bool(action_item.get("clear_before_input", False)),
-        }
+        return "input_text", _with_description(
+            {
+                "text": action_item.get("text", ""),
+                "target": [pair[0], pair[1]],
+                "clear_exist": bool(action_item.get("clear_before_input", False)),
+            },
+            action_item,
+        )
 
     if verb == "focus_and_clear_text":
         pair = _norm_pair(action_item, dims)

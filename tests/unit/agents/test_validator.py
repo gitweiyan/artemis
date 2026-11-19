@@ -32,6 +32,7 @@ from artemis.agents.validator.categories import ValidationErrorCategory
 from artemis.agents.validator.validator import ValidatorNode
 from artemis.context import ArtemisContext
 from artemis.mcp.action_types import ActionCode, ActionResult
+from artemis.actions.results import ToolExecutionResult
 
 
 class DummyState:
@@ -48,44 +49,72 @@ class DummyState:
         self.open_incident = open_incident
 
 
-class FakeActionSession:
-    """Test double for artemis.mcp.action_session.ActionSession."""
+class FakeActionService:
+    """Test double for the L3 ``ActionService`` (ADR-017): one entry, ``execute``."""
 
     def __init__(self):
-        self.started = True
         self.calls: list[tuple[str, dict]] = []
         # (name, args) -> (ok, message)
         self.action_handler = lambda name, args: (True, "")
-        # str | callable | Exception
-        self.screenshot = "ZHVtbXlfZGF0YQ=="  # b64("dummy_data")
-        self.hierarchy: list | Exception = []
+        self.metrics: dict | None = None
+        self.incident: str | None = None
 
-    async def call(self, name, args):
+    action_tool_names = frozenset()
+
+    async def execute(self, name, args, tool_call_id="", state=None, *, index_elements=None):
         self.calls.append((name, args))
         ok, msg = self.action_handler(name, args)
-        return ActionResult(
-            ok=ok,
-            code=ActionCode.OK if ok else ActionCode.DEVICE_ERROR,
-            action=name,
-            message=msg,
+        metadata: dict = {}
+        if self.metrics:
+            metadata["action_metrics"] = self.metrics
+        if self.incident:
+            metadata["incident"] = self.incident
+        return ToolExecutionResult(
+            tool_call_id=tool_call_id or "test-call",
+            tool_name=name,
+            status="success" if ok else "error",
+            text_summary=msg,
+            metadata=metadata,
         )
 
-    async def screenshot_b64(self, timeout=None):
-        shot = self.screenshot
-        if isinstance(shot, Exception):
-            raise shot
-        return shot() if callable(shot) else shot
-
-    async def ui_hierarchy(self, timeout=None):
-        if isinstance(self.hierarchy, Exception):
-            raise self.hierarchy
-        return self.hierarchy
-
-    async def aclose(self):
+    async def close(self):
         pass
 
     def calls_for(self, name: str) -> list[dict]:
         return [args for n, args in self.calls if n == name]
+
+
+class FakeObservationPort:
+    """The observation authority the Validator reads screenshots and trees from."""
+
+    def __init__(self):
+        self.screenshot = "ZHVtbXlfZGF0YQ=="  # b64("dummy_data")
+        self.hierarchy: list | Exception = []
+        self.screens = 0
+
+    async def screen_data(self):
+        self.screens += 1
+        if isinstance(self.screenshot, Exception):
+            raise self.screenshot
+        if isinstance(self.hierarchy, Exception):
+            raise self.hierarchy
+        return SimpleNamespace(
+            screenshot_base64=self.screenshot,
+            ui_elements=self.hierarchy,
+        )
+
+    async def observe(self, settle_ms: int = 400, ocr_results=None):
+        return (
+            SimpleNamespace(
+                ok=True,
+                screenshot_path=None,
+                elements_text=None,
+                hierarchy_ok=False,
+                elements=[],
+                image=None,
+            ),
+            None,
+        )
 
 
 @pytest.fixture
@@ -98,6 +127,7 @@ def mock_context(tmp_path):
     ctx.device = Mock()
     ctx.device.device_width = 1080
     ctx.device.device_height = 2400
+    ctx.observation_port = FakeObservationPort()
     return ctx
 
 
@@ -110,12 +140,12 @@ def temp_screenshot(tmp_path):
 
 @pytest.fixture
 def mock_mcp():
-    fake = FakeActionSession()
+    fake = FakeActionService()
 
-    async def _get_session(ctx, actuator=None):
+    async def _get_service(ctx, actuator=None):
         return fake
 
-    with patch("artemis.agents.validator.validator.get_action_service", _get_session):
+    with patch("artemis.agents.validator.validator.get_action_service", _get_service):
         yield fake
 
 
@@ -426,7 +456,7 @@ async def test_validator_pre_execution_validation_opens_incident(
     """Test that pre-execution validation fails when the element changes, and the
     interception is handed to the Operator as an execution incident.
     """
-    mock_mcp.hierarchy = [
+    mock_context.observation_port.hierarchy = [
         {
             "text": "Sign Up",
             "bounds": "[100,200][300,300]",
@@ -483,7 +513,7 @@ async def test_validator_pre_execution_validation_self_healing(
     mock_mcp, mock_context, temp_screenshot
 ):
     """Test that pre-execution validation succeeds and self-heals when element shifts slightly."""
-    mock_mcp.hierarchy = [
+    mock_context.observation_port.hierarchy = [
         {
             "text": "Login",
             "bounds": "[100,220][300,320]",
@@ -526,7 +556,7 @@ async def test_validator_pre_execution_validation_anonymous_occupant(
     """
     # The live screen contains an anonymous clickable view covering
     # target coordinates [200, 250]
-    mock_mcp.hierarchy = [
+    mock_context.observation_port.hierarchy = [
         {
             "text": "",
             "bounds": "[150,200][250,300]",
@@ -716,7 +746,7 @@ async def test_validator_pre_execution_validation_disappeared_not_shifted(
     """
     # Live hierarchy only contains a giant background/container
     # containing the text "Sign Up"
-    mock_mcp.hierarchy = [
+    mock_context.observation_port.hierarchy = [
         {
             "text": "Sign Up",
             "bounds": "[0,0][1080,2400]",
@@ -816,7 +846,7 @@ async def test_validator_pre_execution_xml_failure_not_overridden_when_pixel_byp
     """Test that when XML validation fails AND Pixel validation is bypassed
     (PIXEL_BYPASSED), the XML failure is NOT overridden.
     """
-    mock_mcp.hierarchy = [
+    mock_context.observation_port.hierarchy = [
         {
             "text": "Sign Up",
             "bounds": "[100,200][300,300]",
@@ -868,7 +898,7 @@ async def test_validator_failure_screenshot_mcp_error_handled_safely(
     """Test that when take_screenshot fails on the session, the ValidatorNode does
     not crash -- the failure screenshot is simply absent.
     """
-    mock_mcp.screenshot = RuntimeError("Error: ADB connection lost")
+    mock_context.observation_port.screenshot = RuntimeError("Error: ADB connection lost")
     mock_mcp.action_handler = lambda name, args: (
         (False, "Error: Target not found") if name == "click" else (True, "")
     )
@@ -894,19 +924,17 @@ async def test_validator_failure_screenshot_mcp_error_handled_safely(
 
 @pytest.mark.asyncio
 async def test_exec_action_records_a_driver_incident():
+    """A driver that knows why a tap failed returns a structured incident (ADR-017)."""
     from artemis.agents.validator.action_execution import exec_action, incident_category
-    from artemis.agents.validator.categories import ValidationErrorCategory
-    from artemis.control.base import ActionResult as DriverResult
 
-    class _Session:
-        async def call(self, name, args):
-            return ActionResult(
-                ok=False,
-                code=ActionCode.DEVICE_ERROR,
-                action=name,
-                message="Error executing click: Tap failed at (540, 1200)",
-                detail="pointer not detected before click; refusing to click",
-                incident="pointer_missing",
+    class _Service:
+        async def execute(self, name, args, tool_call_id="", state=None, **kwargs):
+            return ToolExecutionResult(
+                tool_call_id=tool_call_id,
+                tool_name=name,
+                status="error",
+                text_summary="Tap failed: pointer not detected before click; refusing to click",
+                metadata={"incident": "pointer_missing"},
             )
 
     ctx = SimpleNamespace(device=SimpleNamespace(device_width=1080, device_height=2400))
@@ -916,7 +944,7 @@ async def test_exec_action_records_a_driver_incident():
         "coordinates": [540, 1200],
     }
 
-    ok, error = await exec_action(ctx, _Session(), action_item)
+    ok, error = await exec_action(ctx, _Service(), action_item)
 
     assert ok is False
     assert "Tap failed" in error
@@ -925,7 +953,7 @@ async def test_exec_action_records_a_driver_incident():
         "ok": False,
         "action": "click",
         "incident": "pointer_missing",
-        "detail": "pointer not detected before click; refusing to click",
+        "detail": "Tap failed: pointer not detected before click; refusing to click",
         "metrics": None,
     }
     assert incident_category("pointer_missing") is ValidationErrorCategory.POINTER_MISSING
@@ -936,21 +964,24 @@ async def test_exec_action_records_a_driver_incident():
     assert incident_category("screen_changed") is ValidationErrorCategory.SCREEN_CHANGED
     assert incident_category("something_new") is ValidationErrorCategory.GENERAL
     assert incident_category(None) is ValidationErrorCategory.GENERAL
-    assert DriverResult(False, "tap_abs", "no_effect").incident == "no_effect"
-
 
 @pytest.mark.asyncio
 async def test_exec_action_leaves_android_results_untouched():
     from artemis.agents.validator.action_execution import exec_action
 
-    class _Session:
-        async def call(self, name, args):
-            return ActionResult(ok=True, code=ActionCode.OK, action=name, message="Tapped.")
+    class _Service:
+        async def execute(self, name, args, tool_call_id="", state=None, **kwargs):
+            return ToolExecutionResult(
+                tool_call_id=tool_call_id,
+                tool_name=name,
+                status="success",
+                text_summary="Tapped.",
+            )
 
     ctx = SimpleNamespace(device=SimpleNamespace(device_width=1080, device_height=2400))
     action_item = {"action": "tap", "normalized_coordinates": [500, 500]}
 
-    ok, _error = await exec_action(ctx, _Session(), action_item)
+    ok, _error = await exec_action(ctx, _Service(), action_item)
 
     assert ok is True
     assert "incident" not in action_item
@@ -972,22 +1003,23 @@ async def test_exec_action_records_the_driver_metrics():
     """Telemetry: the pointer evidence rides on the action item for the trace."""
     from artemis.agents.validator.action_execution import exec_action
 
-    class _Session:
-        async def call(self, name, args):
-            return ActionResult(
-                ok=False,
-                code=ActionCode.DEVICE_ERROR,
-                action=name,
-                message="Error executing click: Tap failed at (540, 1200)",
-                detail="pointer not detected",
-                incident="pointer_missing",
-                metrics={"target_x": 540.0, "error_px": 12.5, "frame_age_s": 0.9},
+    class _Service:
+        async def execute(self, name, args, tool_call_id="", state=None, **kwargs):
+            return ToolExecutionResult(
+                tool_call_id=tool_call_id,
+                tool_name=name,
+                status="error",
+                text_summary="Error executing click: Tap failed at (540, 1200)",
+                metadata={
+                    "incident": "pointer_missing",
+                    "action_metrics": {"target_x": 540.0, "error_px": 12.5, "frame_age_s": 0.9},
+                },
             )
 
     ctx = SimpleNamespace(device=SimpleNamespace(device_width=1080, device_height=2400))
     action_item = {"action": "tap", "normalized_coordinates": [500, 500]}
 
-    await exec_action(ctx, _Session(), action_item)
+    await exec_action(ctx, _Service(), action_item)
 
     assert action_item["action_metrics"]["error_px"] == 12.5
     assert action_item["action_result"]["metrics"]["target_x"] == 540.0

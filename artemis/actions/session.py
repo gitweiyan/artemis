@@ -1,22 +1,14 @@
-"""Compatibility typing shim; the MCP transport implementation lives in L1.
+"""The one accessor for the composed L3 action service (ADR-017).
 
-New action code uses ``artemis.actions.service.ActionService`` with an injected
-port. This module intentionally contains no MCP import.
+L2 reaches device actions only through ``ActionService.execute``; this module keeps that
+lookup in a single place. The old ``ActionSession`` protocol and its ``get_action_session``
+alias are gone on purpose — an alias that returns a different type is how the Validator
+kept calling ``.call()``/``.screenshot_b64()`` for six days while every Pro run failed.
 """
 
 from __future__ import annotations
 
-from typing import Any, Protocol
-
-
-class ActionSession(Protocol):
-    started: bool
-
-    async def call(self, name: str, args: dict) -> object: ...
-
-    async def observe(self, settle_ms: int = 400, include_image: bool = False) -> object: ...
-
-    async def aclose(self) -> None: ...
+from typing import Any
 
 
 async def get_action_service(ctx: Any, actuator: Any = None) -> Any:
@@ -29,6 +21,3 @@ async def get_action_service(ctx: Any, actuator: Any = None) -> Any:
         )
     return service
 
-
-#: Compatibility alias for callers/tests written before the Service naming.
-get_action_session = get_action_service

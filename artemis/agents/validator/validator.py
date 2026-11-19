@@ -53,7 +53,8 @@ from artemis.context import ArtemisContext
 from artemis.data_engine.trace import trace
 from artemis.graph.state import State
 from artemis.graph.visibility import strict_state
-from artemis.actions.session import ActionSession, get_action_service, get_action_session  # noqa: F401
+from artemis.actions.service import ActionService
+from artemis.actions.session import get_action_service
 from artemis.services.llm import acomplete_structured, get_llm  # noqa: F401
 from third_party.mobile_use.utils.decorators import agent_lifecycle_logging
 from third_party.mobile_use.utils.logger import get_logger
@@ -82,12 +83,12 @@ class ValidatorNode:
         # Task-mode safety policy behind the common ActionGate port (ADR-007).
         self.safety_gate = ValidatorActionGate(self)
 
-    async def _get_mcp_session(self) -> ActionSession:
-        """Returns the in-process unified action session (created lazily on ctx).
+    async def _get_action_service(self) -> ActionService:
+        """The L3 action service composed for this run (ADR-017: the only action entry).
 
         The previous stdio-subprocess spawn -- and its local-controller fallback,
-        which on Windows was the *only* path that ever ran -- is gone: the server now
-        lives in-process, so there is no spawn to fail and exactly one execution path.
+        which on Windows was the *only* path that ever ran -- is gone: the service is
+        composed at L1 and reached through one explicit method.
         """
         return await get_action_service(self.ctx)
 
@@ -145,9 +146,11 @@ class ValidatorNode:
             if self.ctx.data_engine:
                 self.ctx.data_engine.current_step_id = original_step_id
 
-    async def _exec_action(self, session: ActionSession, action_item: dict) -> tuple[bool, str]:
-        """Executes one Operator action item through the unified action session."""
-        return await action_execution.exec_action(self.ctx, session, action_item)
+    async def _exec_action(
+        self, service: ActionService, action_item: dict, state: State | None = None
+    ) -> tuple[bool, str]:
+        """Executes one Operator action item through the L3 action service."""
+        return await action_execution.exec_action(self.ctx, service, action_item, state)
 
     @trace(type="tool", name="safety_net_validation")
     async def _validate_action_precondition(

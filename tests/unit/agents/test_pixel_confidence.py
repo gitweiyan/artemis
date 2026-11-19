@@ -11,12 +11,16 @@ import pytest
 from artemis.agents.validator.categories import ValidationErrorCategory
 
 
-def _session():
-    class Session:
-        async def screenshot_b64(self):
-            return base64.b64encode(b"live").decode()
+def _port():
+    """The observation port the pixel gate reads its live screenshot from (ADR-017)."""
 
-    return Session()
+    class Port:
+        async def screen_data(self):
+            from types import SimpleNamespace
+
+            return SimpleNamespace(screenshot_base64=base64.b64encode(b"live").decode())
+
+    return Port()
 
 
 def _run(verdict):
@@ -37,7 +41,7 @@ def _run(verdict):
     ):
         return asyncio.run(
             precondition_pixel._run_attempt(
-                _session(), object(), "prompt", b"orig", [100, 200], action, None, 1
+                _port(), object(), "prompt", b"orig", [100, 200], action, None, 1
             )
         )
 
@@ -56,3 +60,31 @@ def test_numeric_high_confidence_still_blocks_an_absent_target():
     assert result is not None
     assert result[0] is False
     assert result[1] is ValidationErrorCategory.PIXEL_TARGET_DISAPPEARED
+
+
+def test_a_bypassed_safety_net_is_counted_on_the_run(monkeypatch):
+    """G4: a bypass the model never sees must still reach ``degradations``."""
+
+    from types import SimpleNamespace
+
+    from artemis.agents.validator import precondition_pixel
+    from artemis.runtime import degradations
+
+    ctx = SimpleNamespace()
+    action = {"action": "tap", "coordinates": [10, 20], "target_description": "clock"}
+
+    verdict = asyncio.run(
+        precondition_pixel.validate_action_precondition_pixel(
+            ctx,
+            None,
+            action,
+            "not-base64",  # forces the crop step to fail -> bypass
+            [10, 20],
+            None,
+            get_llm_fn=lambda *_a, **_k: object(),
+        )
+    )
+
+    assert verdict[1] is ValidationErrorCategory.PIXEL_BYPASSED
+    counts = degradations.log_for(ctx).summary()["failure_counts"]
+    assert counts.get(degradations.PRECHECK_BYPASSED) == 1

@@ -40,11 +40,12 @@ import asyncio
 import base64
 from dataclasses import dataclass
 import time
+from typing import Any
 import uuid
 from uuid import UUID
 
 from artemis.agents.validator.action_execution import incident_category
-from artemis.runtime import observation_clock
+from artemis.runtime import degradations, observation_clock
 from artemis.agents.validator.categories import ValidationErrorCategory
 from artemis.agents.validator.incidents import (
     KIND_EXEC_ERROR,
@@ -114,7 +115,14 @@ async def _run_precondition_gate(
 
 
 async def _attempt_local_execution(
-    node, session, action_item: dict, action_name, attempts_log: list, *, max_local_retries: int
+    node,
+    session,
+    action_item: dict,
+    action_name,
+    attempts_log: list,
+    state: State,
+    *,
+    max_local_retries: int,
 ) -> tuple[bool, str]:
     """Executes the action locally with a short retry loop."""
     success = False
@@ -122,7 +130,7 @@ async def _attempt_local_execution(
     for attempt in range(max_local_retries):
         action_item["action_attempt"] = attempt + 1
         try:
-            exec_success, exec_error = await node._exec_action(session, action_item)
+            exec_success, exec_error = await node._exec_action(session, action_item, state)
         except Exception as e:
             exec_success = False
             exec_error = str(e)
@@ -151,12 +159,26 @@ async def _attempt_local_execution(
     return success, error_msg
 
 
-async def _capture_live_screenshot(session, context_desc: str) -> str | None:
+def _observation_port(node) -> object | None:
+    ctx = getattr(node, "ctx", None)
+    return getattr(ctx, "observation_port", None) if ctx is not None else None
+
+
+async def _capture_live_screenshot(port: Any, context_desc: str) -> str | None:
+    """One live screenshot through the observation authority (ADR-013), never the action port."""
+
+    screen_data: Any = getattr(port, "screen_data", None)
+    if screen_data is None:
+        logger.error(f"Failed to capture {context_desc}: no ObservationPort composed")
+        return None
     try:
-        return await session.screenshot_b64()
-    except Exception as e:
+        data = await screen_data()
+    except Exception as e:  # noqa: BLE001 - observation failure is data, not a crash
         logger.error(f"Failed to capture {context_desc}: {e!r}")
         return None
+    # The observation-level ScreenData carries ``base64``; the driver-level one
+    # carries ``screenshot_base64``. Accept both, in that order.
+    return getattr(data, "base64", None) or getattr(data, "screenshot_base64", None) or None
 
 
 async def _verify_after(
@@ -182,7 +204,9 @@ async def _verify_after(
     if not should_verify:
         return
     try:
-        after_b64 = await session.screenshot_b64()
+        after_b64 = await _capture_live_screenshot(_observation_port(node), "post-action screen")
+        if not after_b64:
+            raise RuntimeError("no live screenshot from the observation port")
     except (OSError, RuntimeError, ValueError, AttributeError) as exc:
         outcome.success = False
         outcome.error_msg = f"Post-action verification could not capture the screen: {exc}"
@@ -282,6 +306,7 @@ async def _process_action(
             action_item,
             action_name,
             attempts_log,
+            state,
             max_local_retries=max_local_retries,
         )
         if not outcome.success and action_item.get("incident"):
@@ -290,8 +315,11 @@ async def _process_action(
             await _verify_after(node, session, outcome, pre_screenshot_b64, action_item)
 
     if not outcome.success:
+        degradations.record(
+            getattr(node, "ctx", None), degradations.ACTION_FAILED, f"{action_name}: {outcome.error_msg}"
+        )
         logger.info("Action failed, capturing failure screenshot...")
-        outcome.post_screenshot_b64 = await _capture_live_screenshot(session, "failure screenshot")
+        outcome.post_screenshot_b64 = await _capture_live_screenshot(_observation_port(node), "failure screenshot")
 
     # Enrich the executed action record
     if len(attempts_log) > 1 or not outcome.success:
@@ -601,7 +629,7 @@ async def run_validation_loop(node, state: State) -> dict:
             " without the safety net."
         )
 
-    session = await node._get_mcp_session()
+    session = await node._get_action_service()
 
     try:
         last_screenshot_b64, last_screenshot_name = await node._get_initial_screenshot(
@@ -626,7 +654,7 @@ async def run_validation_loop(node, state: State) -> dict:
 
         action_trace_id = uuid.uuid4()
         parent_id = CURRENT_TRACE_ID.get()
-        token = CURRENT_TRACE_ID.set(action_trace_id)
+        token = CURRENT_TRACE_ID.set(str(action_trace_id))
         start_time = time.time()
 
         _record_action_start(ctx, step_id, action_name, action_item, parent_id, action_trace_id)
