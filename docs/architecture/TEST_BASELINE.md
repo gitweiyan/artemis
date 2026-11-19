@@ -2,7 +2,12 @@
 
 > 当前实现架构见 [`CURRENT_ARCHITECTURE.md`](CURRENT_ARCHITECTURE.md)。
 
-## 2026-11-13 当前基线（最新）
+## 2026-11-16 复测（`a888827`）
+
+> `uv run pytest tests/unit -q` = **3950 passed, 9 skipped**, 144.75s；`ruff check` 全过；`quality_ratchet` = 773/0/18。
+> 三项与下文 2026-11-13 记录一致（无回归、无新增债务）。完整基线见 [`BASELINE_2026-11-16.md`](BASELINE_2026-11-16.md) §1。
+
+## 2026-11-13 基线（`0ebadf6`）
 
 > 审计对象：`integration/10101205-all-fixes` @ `0ebadf6` + cleanup lifecycle test
 > 环境：macOS 26.4 (Darwin arm64)、`uv 0.7.13`、项目 Python `3.12.11`

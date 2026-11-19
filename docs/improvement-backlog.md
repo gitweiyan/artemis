@@ -360,3 +360,59 @@ playbook 同步：§1 新增“换手机后整体偏移”症状行、§2 记阈
 2. **localhost 仍走 macOS 系统代理**：7861 实测返回 `502` 而不是 refused，会给预热/定位加一层延迟并掩盖"服务没起"。客户端直连（`ProxyHandler({})` 或 no-proxy 白名单）未做。
 3. **冷启动仍可能吃掉首击**：预热是并行的、不阻塞；点击路径预算仍是 10 s（"首调用 30 s"未做）。当前策略是"首击照点，但标记未校验"。
 4. `ask_explorer` 与执行器仍各持一个 detector 实例，冷却状态不共享（15:59:40 explorer 成功、执行器仍在冷却）。
+
+## 14. 2026-11-18 复盘（macOS-Pro携程乌鲁木齐）落地记录
+
+来源：`reports/复盘-20261118-macOS-Pro携程乌鲁木齐.html`（18 条时间线 / 6 个问题 / 6 类根因 / 7 个改进项，决策列交付时全为「待决策」）。原始轨迹 `traces/87c3cf4f-b9d7-47c6-abae-2522e721a89d_FAIL_2026-11-18T11-54-21/`（14 步 / 391.4 s / `failed`）与 `traces/data_engine.db` session `87c3cf4f-b9d7-47c6-abae-2522e721a89d`（873 条事件、58 次 LLM 调用 / 525,128 prompt tokens）。状态以本节为准。
+
+**一句话**：Pro（默认 profile）在 macOS 上跑 14 步、10 个设备动作全失败——根因是 2026-11-12 `16f9568` 把 `get_action_session` 别名成 `get_action_service` 后，Validator 仍在调 `session.call()` / `session.screenshot_b64()`，而单测用 `FakeActionSession` 把旧契约锁住了。
+
+| 报告项 | 内容 | 状态 |
+|---|---|---|
+| I1 | Validator 改用 `ActionService.execute(...)`，并用真实 `ActionService` 替换替身 | ✅ 已完成：ADR-017；`agents/validator/{action_execution,execution_loop,precondition_*,validator}.py`、`actions/{session,names}.py`；`tests/unit/contracts/test_action_binding_contract.py`(5)；Pro 真机 macOS `8108773c-b3d7-4aae-ba28-cec5548f900c`（`completed`，pixel 校验 SUCCESS）。iOS/Android Pro 回归待机台 |
+| I2 | Pro/诊断工具加能力门控：`supports_shell=False` 或 `supports_ui_tree=False` 时 `read_logs/search_logs/get_ui_hierarchy/scrcpy` 直接返回 `unsupported`，不消耗 LLM 轮次 | ⏳ 待决策 |
+| I3 | 像素前置校验改用 ObservationPort/session.snapshot；不可用时记 `precheck_unavailable` 并**默认拒绝**，不再静默 bypass | ⏳ 待决策 |
+| I4 | 启动前帧健康探测 + 运行中连续黑帧先唤醒再判定，而不是直接 failed | ⏳ 待决策 |
+| I5 | Pro 守则：`wait_for_delay` 成功不代表动作通道可用，探测必须用真实设备动作；同一目标同一错误连续 2 次强制换路径 | ⏳ 待决策 |
+| I6 | Pro 观测的 OCR 接到 session 的 OCR 引擎，或明确提示「该目标只有截图」 | ⏳ 待决策 |
+| I7 | 修 trace 归档 `could not copy note …`（3 个 note 未进归档） | ⏳ 待决策 |
+| I8 | 新鲜度预算收敛：`observation_clock.warn_after_seconds()` 也读机台预算（或共享 `ARTEMIS_MAX_OBSERVATION_AGE_S`），启动日志打印实际生效值 | ⏳ 待决策 |
+| K1–K3 | 沉淀候选（alias 换实现的检查清单 / 非 ADB 目标的 Pro 工具矩阵 / 通道恢复判别脚本） | ⏳ 未沉淀 |
+
+**与既有台账的关系**：I2 与 §13 的「Pro 侧工具假设」同源，但本节证据是 macOS 目标（`device.shell` 为 None），不重复计为 11-06 那条；I3 是 §13 I8「`no_effect` 加载态白名单」的邻域但不同层（前置校验 bypass），保留为独立项。
+
+### 14.1 追加（同日）：门禁补强 G1–G3（ADR-017 PR-3）
+
+| 报告项 | 内容 | 状态 |
+|---|---|---|
+| G1 | `pyright-core.json` 接缝文件保护集（13 → 26 文件）+ `scripts/pyright_ratchet.py` 逐文件冻结错误数，CI/`make typecheck` 切换；裸 pyright 不再作为门禁 | ✅ 已完成（基线 20 errors / 7 files；已自证"回退 `call` 即红"） |
+| G2 | `tests/unit/contracts/test_port_binding_matrix.py`：每个 Port 必须登记真实实现 + 契约测试 | ✅ 已完成（13 条） |
+| G3 | `tests/unit/architecture/test_no_alias_reexport.py`：别名必须带 `# alias:`/`# deprecated: (ADR)` | ✅ 已完成（4 条；已自证"删标记即红"） |
+| G4 | `status.json` 的 `failure_counts` 与 `capability_degraded` 联动 | ✅ 已完成（3 个 kind + `failure_counts`；bypass≥1 或 action_failed≥3 置位；测试 +8） |
+| G5 | 真机矩阵 + `preflight` 默认 profile 时效检查 | ⏳ 待决策 |
+
+## 15. 2026-11-18 复盘（携程扫价第二轮失败）落地记录
+
+来源：`reports/复盘-20261118-携程扫价第二轮失败.html`（20 条时间线 / 8 个问题 / 6 类根因 / 9 个改进项，决策列交付时除 I1 外全为「待决策」）。原始轨迹 `traces/fb642efb-7ede-45df-8d1b-b7f5c64960e8_FAIL_2026-11-18T16-47-34/`（18 步 / 586.6 s / `cancelled`）与 `traces/data_engine.db` session `fb642efb-7ede-45df-8d1b-b7f5c64960e8`（action 38 / tool 62 / log 641 / llm_call 111 条）。状态以本节为准。
+
+**一句话**：Pro 的动作入口修好后第一次真机跑，swipe 因 `to_canonical_call` 丢弃 `target_description` 100% 失败（与 `026cd6a` 同日引入、被 R1 掩盖），模型连续 5 次同错后改用 `javascript:` 兜底，操作人取消。
+
+| 报告项 | 内容 | 状态 |
+|---|---|---|
+| I1 | swipe 分支补 `_with_description`；方向 swipe 改走 `direction` 分支（不再被当成坐标 swipe） | ✅ 已完成：`artemis/actions/names.py`、`tests/unit/mcp/test_action_names.py`、`tests/unit/contracts/test_action_parameter_contract.py` |
+| I2 | 参数契约矩阵测试（canonical 产物 vs device_actions 必需参数） | ✅ 已完成：`tests/unit/contracts/test_action_parameter_contract.py`（13 个动词 + 1 条反向自证；写出后先红了 2 条：方向 swipe、索引 tap 不适用） |
+| I3 | `no_effect` 分级（无变化≠失败），需先写 ADR | ⏳ 待决策 |
+| I4 | 新鲜度预算单一来源 | ✅ 已完成：`artemis/runtime/observation_clock.py` 的 `warn_after_seconds()` 回落到 `safety.flash.max_observation_age_s()`；`tests/unit/runtime/test_observation_clock.py`（+4）；真机 `349047e6-f6c1-43b5-afd1-aa80d32401c4`：stale 告警 4 → **0**，`failure_counts {}`、`completed` |
+| I5 | 同错 2 次强制换路径（复现 §14 I5） | ⏳ 待决策 |
+| I6 | 输入/打开链接的 scheme 白名单（拒绝 `javascript:`/`data:`/`file:`） | ⏳ 待决策 |
+| I7 | `compress_history` single-flight（本轮 5 次并发、累计 918 s） | ⏳ 待决策 |
+| I8 | 低置信 bypass 也记 `PRECHECK_BYPASSED`（G4 缺口） | ⏳ 待决策 |
+| I9 | tap 子步骤计时 | ✅ 已完成（代码+单测）：`artemis/actions/device_actions.py` 的 `_timed()` 三段计时 → `metadata.action_timings` + `[action] timings:` 日志；`tests/unit/actions/test_action_timings.py`(3)。**真机数值未取到**（目标机息屏） |
+| I10 | 桌面滚动改走滚轮（`ScrollModel` + 固件 `wheel` 命令 + 驱动分派，ADR-018） | ✅ 已完成：`docs/adr/ADR-018-desktop-scroll-means.md`、`artemis/devices/uvc_hid.py`、`artemis/drivers/uvc_hid.py`、`artemis/control/hid.py`、`firmware/esp32-hid/main/{hid_mouse_kb.c,cmd.c}`、`tests/unit/drivers/test_uvc_hid_scroll.py`；真机已校准：一 tick 一报告；`px_per_tick=80`（`wheel 5` ≈ 一屏）；滚轮前先 `amove` 到手势起点；正 tick = 向下 |
+| K1–K2 | 沉淀候选（契约改动双向检查清单 / 桌面动作通道事实） | ⏳ 未沉淀 |
+
+### 15.1 追加：Grounding 评测集（I12）
+
+| 报告项 | 内容 | 状态 |
+|---|---|---|
+| I12 | 把"模型点 / locator 点 / 实际派发点 / 截图 / 结果"沉淀为可统计的评测集，并持续累积 | ✅ 已完成：`artemis/grounding/dataset.py`（抽取 + 打分）、`tools/grounding_dataset.py`（build/report/stats/show）、`artemis/grounding/capture.py` + `interfaces/cli/commands/run.py` 的收尾钩子、`make grounding`；`tests/unit/grounding/`(10)；首份报告 `reports/grounding-eval-20261119.html`（46 样本 / 15 有 locator，score 68/100，大位移 40%） |

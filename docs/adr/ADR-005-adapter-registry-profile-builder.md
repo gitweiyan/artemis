@@ -8,6 +8,7 @@
 - **Audit evidence:** [`CURRENT_CALL_FLOWS.md`](../architecture/CURRENT_CALL_FLOWS.md) §3–§8、`artemis/orchestration/selector.py`、`artemis/drivers/factory.py`、`artemis/devices/app_session.py`、`artemis/devices/ios_uvc.py`
 
 > 状态说明：本 ADR 于 2026-11-10 经评审 **Accepted**；§4 是可执行契约。实现顺序见 §7。
+> **Amended by [ADR-016](ADR-016-observation-actuation-selection.md) §7（2026-11-17）**：`DeviceProfile.platform_family: str` 改为 `scope: frozenset[PlatformFamily]`，`platform_family` 保留为只读单值视图。理由见 ADR-016 §4.1（一个组合可服务多个目标族）。
 
 ---
 

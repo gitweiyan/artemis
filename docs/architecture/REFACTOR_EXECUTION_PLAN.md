@@ -701,6 +701,8 @@ ADR 的唯一索引与模板：[`docs/adr/README.md`](../adr/README.md)、[`docs
 | ADR-013 | [Runtime Boundary, Observation Authority, and Cleanup Retry](../adr/ADR-013-runtime-boundary-observation-cleanup.md) | R3.6–R3.7；Session cleanup | **Accepted**（2026-11-13） |
 | ADR-014 | [Remote Device Channel](../adr/ADR-014-remote-device-channel.md) | PR-DA-2；PR-MAC-4；remote Agent deployment | **Proposed**（2026-11-14） |
 | ADR-015 | [Structured UI Hierarchy Contract](../adr/ADR-015-structured-ui-hierarchy.md) | PR-DA-1；PR-MAC-2；AX normalization | **Proposed**（2026-11-14） |
+| ADR-016 | [观测手段与控制手段的独立选择（Access Means / Access Plan）](../adr/ADR-016-observation-actuation-selection.md) | PR-1 已完成；PR-3a 已完成（policy 抽取）；PR-4a `os_arrow` 检测器；PR-3b `uvc_hid` 拓扑 Profile；PR-2 Android 多手段可见性 | **Accepted**（2026-11-16） |
+| ADR-017 | [L2 动作执行唯一入口（ActionService）与兼容层规则](ADR-017-l2-action-entry.md) | I1 修复；后续 Port/实现替换类迁移 | **Accepted**（2026-11-18） |
 
 建议顺序：ADR-003 → ADR-001/008 → ADR-002/004 → ADR-005/006 → ADR-007 → ADR-011 → ADR-009/010。实际开始某一 Phase 前，只要求其阻塞 ADR 已 Accepted；不要求提前批准所有未来平台决策。
 

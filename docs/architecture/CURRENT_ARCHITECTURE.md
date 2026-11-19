@@ -2,6 +2,7 @@
 
 - **Branch:** `integration/10101205-all-fixes`
 - **Code baseline:** `0ebadf6` (R4 device runtime contract freeze); docs HEAD may be newer
+- **Newest baseline:** [`BASELINE_2026-11-16.md`](BASELINE_2026-11-16.md)（代码 `a888827`）——设备接入拓扑、跨包导入边与门禁实测；本页 2026-11-13 之后的变化以它为准
 - **Normative contract:** [`ARCHITECTURE_CONTRACT.md`](ARCHITECTURE_CONTRACT.md)
 - **Historical execution plan:** [`REFACTOR_EXECUTION_PLAN.md`](REFACTOR_EXECUTION_PLAN.md)
 - **Current test baseline:** [`TEST_BASELINE.md`](TEST_BASELINE.md)
