@@ -633,10 +633,26 @@ class SessionTapController:
         check. Returns None when the sink rejected the report, so the caller can name the
         capability gap instead of aiming blind.
         """
-        before = self.capture.grab_latest()
         motion = MotionReport(segments=1, phases=["absolute"])
         try:
             self.session.move_abs(x, y)
+        except (AttributeError, RuntimeError, OSError, ValueError) as exc:
+            if getattr(exc, "incident", None) == "command_unsupported":
+                return TapResult(
+                    False,
+                    1,
+                    None,
+                    None,
+                    str(exc),
+                    "command_unsupported",
+                )
+            return None
+        # Baseline *after* the pointer is parked on the target: the comparison must be
+        # pointer-neutral. A frame from before the move puts the AssistiveTouch ring
+        # inside the crop for the first time, and that ~1.5 % change alone passed the
+        # 1 % threshold (live 2026-11-19: a click on empty wallpaper reported success).
+        placed = self.capture.grab_latest()
+        try:
             self.session.click_abs()
         except (AttributeError, RuntimeError, OSError, ValueError) as exc:
             if getattr(exc, "incident", None) == "command_unsupported":
@@ -650,7 +666,7 @@ class SessionTapController:
                 )
             return None
         after = self.capture.grab_latest()
-        effect = verify_effect(before.image, after.image, (x, y))
+        effect = verify_effect(placed.image, after.image, (x, y))
         if effect.ok:
             return TapResult(
                 True,

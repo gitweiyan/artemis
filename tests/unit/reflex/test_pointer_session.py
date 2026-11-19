@@ -1652,3 +1652,73 @@ def test_pointer_session_works_with_only_the_neutral_home_chord():
     assert control.ios_homes == 1
     assert session.position == (0.0, 0.0)
     assert session.connected is True
+
+
+class _QuietCamera:
+    """Draws the pointer ring and nothing else — a click that changes *nothing*.
+
+    Live 2026-11-19: aiming at empty wallpaper reported ``ok`` because the baseline
+    frame was taken *before* the pointer moved, so the ring's own appearance inside the
+    target crop counted as the click's effect. The real AssistiveTouch ring is ~45 px
+    across with a thick stroke, ~1.5 % of the 240 px verification crop; the threshold
+    is 1 %.
+    """
+
+    def __init__(self, control, frame_size=(449, 974)):
+        self.control = control
+        self.frame_size = frame_size
+        self.grabs: list[tuple[int, int]] = []  # (moves seen, clicks seen) per grab
+
+    def grab_latest(self):
+        from io import BytesIO
+        from types import SimpleNamespace
+
+        from PIL import Image, ImageDraw
+
+        self.grabs.append((len(self.control.absolute_moves), self.control.absolute_clicks))
+        image = Image.new("RGB", self.frame_size, (200, 200, 200))
+        x = int(min(self.frame_size[0] - 8, max(8.0, self.control.x)))
+        y = int(min(self.frame_size[1] - 8, max(8.0, self.control.y)))
+        ImageDraw.Draw(image).ellipse(
+            (x - 23, y - 23, x + 23, y + 23), outline=(90, 90, 90), width=8
+        )
+        buffer = BytesIO()
+        image.save(buffer, "PNG")
+        return SimpleNamespace(image=buffer.getvalue())
+
+
+def test_a_click_that_changes_nothing_is_not_reported_as_success():
+    from artemis.reflex.mouse import SessionTapController
+
+    control = _AbsolutePointer()
+    session = PointerSession(control, frame_size=(449, 974), gain=(2.0, 2.0))
+    session.connect()
+    controller = SessionTapController(
+        session, capture=_QuietCamera(control), detector=None, settle_timeout_s=0.0
+    )
+
+    result = controller.tap(224, 487)
+
+    assert result.ok is False, "the pointer ring is not the click's effect"
+    assert result.incident == "no_effect"
+    assert control.absolute_clicks == 1, "the click still happened; only the verdict changed"
+
+
+def test_the_effect_baseline_is_the_frame_after_the_pointer_is_placed():
+    """The comparison must be pointer-neutral: same ring position in both frames."""
+    from artemis.reflex.mouse import SessionTapController
+
+    control = _AbsolutePointer()
+    session = PointerSession(control, frame_size=(449, 974), gain=(2.0, 2.0))
+    session.connect()
+    camera = _QuietCamera(control)
+    control.absolute_moves.clear()
+    controller = SessionTapController(
+        session, capture=camera, detector=None, settle_timeout_s=0.0
+    )
+
+    controller.tap(224, 487)
+
+    assert camera.grabs == [(1, 0), (1, 1)], (
+        "baseline after the move and before the click; then after the click"
+    )

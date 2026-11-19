@@ -35,7 +35,7 @@
 | 第一次点击就报 `screen_changed`、`attempts=0`，随后空点 | 指针连接仪式（Cmd+H）被懒触发在点击**内部**（Agent 路径不调用 `driver.connect()`，观测端口也绕过驱动） | `_build_uvc_hid_profile` 组装完 session 立刻 `prepare_pointer_once()`（policy 门控、best-effort）；`UvcHidDriver.connect()` 幂等 |
 | 每几步就被拒 `stale_frame` | 5 s 默认预算装不下「一帧 ~1 s + LLM 回合数秒」 | iOS profile 发布 `ARTEMIS_IOS_MAX_OBSERVATION_AGE_S`（默认 30 s，与 macOS 对称）；显式设置优先 |
 | `manage_app` 报 `the board cannot type 'S'` | `type` 只映射小写；大写需要 shift+小写键 | `Esp32HidControl._type_line` 对大写 ASCII 发 `keymod 2 <usage>` |
-| smoke 报 tap 成功但什么都没打开 | 定位服务指到空白处（`source=locate-anything` 且没有图标可抬），点击后的「区域变化」来自指针本身 | 先看 `locate` 报的 `source=`：**只有 `icon-above-label` 或落在真实控件上才可信**；否则以画面为准，不要相信 tap 的 ok。判据硬化待办（prose-only） |
+| smoke 报 tap 成功但什么都没打开 | 效果判定的基线帧取自**指针移动前**，指针圆环第一次出现在目标裁剪区里（约 1.5%，阈值 1%）就算作「效果」 | `_absolute_click` 基线改为**移动后、点击前**再抓一帧：两帧指针位置相同，圆环不再计分（实测 2026-11-19：空白壁纸 0.087% → `no_effect`；图标 88.8% → 成功）。仍需看 `locate` 的 `source=`：定位指错时现在会诚实报 `no_effect`，而不是假成功 |
 | 连点打偏、点到了别的控件（账号页/地址页），日志里每个点击都是 success | 定位服务冷启动超时 → 回退模型坐标；两次失败后固定 60 s 冷却，剩下的步骤整场无校验 | 运行开始后台预热（§3.3）；冷却改指数退避；未校验在动作结果与 step 记录里显式标出（`target_unverified`） |
 | 换手机 / 重新摆放后点击整体偏移，而日志里的归一化坐标看着都对 | 裁剪框 `ARTEMIS_UVC_CROP` 是这台机台的手工常量；帧与屏幕比例不一致时，每个点都被按比例缩放 | 未显式设置时从一帧**自动测量**手机矩形（`perception/frame_bounds.py` + `drivers/ios/crop.py`）；smoke 的 `frame_fit` 阶段在比例偏差 >8% 时直接红 |
 | 报 `pointer_static`，但画面上根本没有指针 | 检测器锁在静态蓝色图标/壁纸花纹上（2026-11-05：主屏 DeepSeek 图标，confidence 0.745） | 首次观测就落在运动走廊之外、之后又不动 → `pointer_missing`（“这屏没有指针”）；跟了一段才停 → `pointer_static` |
