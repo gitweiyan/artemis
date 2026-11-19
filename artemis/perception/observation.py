@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 import inspect
 from pathlib import Path
 import time
@@ -104,6 +104,30 @@ def _coerce(data: Any, *, evidence: ObservationEvidence | None = None) -> Screen
     )
 
 
+def _device_screen(session: Any) -> tuple[int, int] | None:
+    """The device screen the Session's geometry declares, when it declares one.
+
+    A cropped capture (UVC) delivers frames smaller than the screen, and the action
+    layer converts every normalized coordinate against ``ScreenData.width/height``.
+    Publishing the frame size there scales every click (measured 2026-11-19: a model
+    point of 791 on a 1080-wide screen became 378 device pixels).
+    """
+
+    geometry = getattr(session, "geometry", None)
+    size = getattr(geometry, "screen_size", None)
+    if not size or len(size) != 2:
+        return None
+    width, height = int(size[0]), int(size[1])
+    return (width, height) if width > 0 and height > 0 else None
+
+
+def _as_device_screen(data: ScreenData, screen: tuple[int, int] | None) -> ScreenData:
+    if screen is None or (data.width, data.height) == screen:
+        return data
+    # The bytes stay the captured frame; only the coordinate grid becomes the screen.
+    return replace(data, width=screen[0], height=screen[1])
+
+
 async def session_screen_data(ctx: Any) -> ScreenData | None:
     """Read screen data through the Session, including its health/state guard.
 
@@ -122,10 +146,11 @@ async def session_screen_data(ctx: Any) -> ScreenData | None:
     frame = await session.snapshot()
     source = session.perception[0]
     evidence = _evidence_for_frame(frame, source, session)
+    screen = _device_screen(session)
     for source in session.perception:
         cached = getattr(source, "_last_data", None)
         if cached is not None:
-            return _coerce(cached, evidence=evidence)
+            return _as_device_screen(_coerce(cached, evidence=evidence), screen)
     elements: list[dict[str, Any]] = []
     tree = await source.ui_tree()
     for item in tree or []:
@@ -140,13 +165,16 @@ async def session_screen_data(ctx: Any) -> ScreenData | None:
                     "center": [(left + right) // 2, (top + bottom) // 2],
                 }
             )
-    return ScreenData(
-        base64=base64.b64encode(frame.image).decode("ascii"),
-        elements=elements,
-        width=int(frame.width or 1080),
-        height=int(frame.height or 2400),
-        platform=evidence.source_id,
-        evidence=evidence,
+    return _as_device_screen(
+        ScreenData(
+            base64=base64.b64encode(frame.image).decode("ascii"),
+            elements=elements,
+            width=int(frame.width or 1080),
+            height=int(frame.height or 2400),
+            platform=evidence.source_id,
+            evidence=evidence,
+        ),
+        screen,
     )
 
 
