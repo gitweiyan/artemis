@@ -452,3 +452,34 @@ def test_validate_pointer_by_diff_uses_the_controller_tracker():
     assert result.ok is True
     assert result.incident is None
     assert result.pointer == (224.5, 487.0)
+
+
+# --- the platform surface is only what iOS actually adds (P2 convergence) -------------
+
+
+def test_the_ios_driver_is_the_shared_rig_plus_the_ios_surface():
+    """Everything a rig can do lives in ``UvcHidDriver``; iOS adds only its launcher.
+
+    Pinned so the deleted methods cannot quietly grow back: a method that is about the
+    rig (snapshot, tap, pointer validation, connect ritual, BACK) belongs to the shared
+    driver, and a platform subclass that re-implements one is a regression.
+    """
+
+    from artemis.drivers.uvc_hid import UvcHidDriver
+
+    assert issubclass(IOSUvcHidDriver, UvcHidDriver)
+    own = {
+        name
+        for name, value in vars(IOSUvcHidDriver).items()
+        if not name.startswith("__") and callable(value)
+    }
+    assert own == {"open_app", "launch_app"}, own
+
+
+def test_pointer_validation_is_importable_from_the_ios_module():
+    """The smoke and the driver share one verdict type (compat import path)."""
+
+    from artemis.drivers.ios.ios_uvc_hid_driver import PointerValidation as FromIos
+    from artemis.drivers.uvc_hid import PointerValidation as FromShared
+
+    assert FromIos is FromShared
