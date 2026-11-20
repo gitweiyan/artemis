@@ -1023,3 +1023,119 @@ async def test_exec_action_records_the_driver_metrics():
 
     assert action_item["action_metrics"]["error_px"] == 12.5
     assert action_item["action_result"]["metrics"]["target_x"] == 540.0
+
+
+# --- ADR-020: a burst must notice when an earlier member changed the frontmost app ----
+
+
+def _window_extension(port):
+    from artemis.core.capabilities import (
+        CapabilityDeclaration,
+        CapabilityId,
+        CapabilityManifest,
+    )
+    from artemis.core.platform_extension import PlatformExtension
+
+    return PlatformExtension(
+        extension_id="test.window",
+        platform_family="test",
+        capabilities=CapabilityManifest(
+            adapter_id="test.window",
+            adapter_version="1",
+            declarations=(CapabilityDeclaration(CapabilityId.WINDOW_INSPECT),),
+        ),
+        window_inspect=port,
+    )
+
+
+class _ScriptedWindowInspect:
+    def __init__(self, *apps):
+        self.apps = list(apps)
+        self.reads = 0
+
+    def foreground(self):
+        app = self.apps[min(self.reads, len(self.apps) - 1)]
+        self.reads += 1
+        return app
+
+
+_SAFARI = None
+_TERMINAL = None
+
+
+def _foreground_pair():
+    from artemis.core.window import ForegroundApp
+
+    safari = ForegroundApp(
+        app_id="com.apple.Safari", name="Safari", family="browser", bounds=(272, 37, 963, 833)
+    )
+    terminal = ForegroundApp(
+        app_id="com.apple.Terminal", name="Terminal", family="terminal", bounds=(0, 26, 1000, 1000)
+    )
+    return safari, terminal
+
+
+@pytest.mark.asyncio
+async def test_a_burst_aborts_when_an_earlier_member_changes_the_frontmost_app(
+    mock_mcp, mock_context, temp_screenshot
+):
+    """2026-11-19: the first click raised the full-screen Terminal over Safari; the
+    remaining actions were planned against a screen that no longer existed."""
+
+    safari, terminal = _foreground_pair()
+    mock_context.device_session = SimpleNamespace(
+        adapter_state={"platform_extension": _window_extension(_ScriptedWindowInspect(safari, terminal))}
+    )
+    decisions = json.dumps(
+        [
+            {"action": "tap", "coordinates": [173, 54], "target_description": "Safari 地址栏"},
+            {"action": "focus_and_input_text", "coordinates": [495, 49], "text": "https://x"},
+            {"action": "press_key", "keycode": "KEYCODE_ENTER"},
+        ]
+    )
+    state = DummyState(structured_decisions=decisions, latest_screenshot=temp_screenshot)
+
+    node = ValidatorNode(mock_context)
+    with (
+        patch(
+            "artemis.agents.validator.execution_loop._run_precondition_gate",
+            new_callable=AsyncMock,
+        ),
+        patch("artemis.utils.image_diff.check_ui_change", return_value=True),
+    ):
+        result = await node(state)
+
+    report = result["last_execution_result"]
+    assert report["burst"] is True
+    assert "Terminal" in report["burst_aborted"]
+    assert len(report["execution"]) == 3
+    assert report["execution"][1]["attempts"] == [
+        f"Skipped (burst aborted): {report['burst_aborted']}"
+    ]
+    assert mock_mcp.calls_for("input_text") == []
+    assert mock_mcp.calls_for("press_key") == []
+
+
+@pytest.mark.asyncio
+async def test_a_burst_runs_to_completion_when_the_frontmost_app_is_stable(
+    mock_mcp, mock_context, temp_screenshot
+):
+    safari, _ = _foreground_pair()
+    mock_context.device_session = SimpleNamespace(
+        adapter_state={"platform_extension": _window_extension(_ScriptedWindowInspect(safari))}
+    )
+    decisions = json.dumps(
+        [
+            {"action": "tap", "coordinates": [105, 205]},
+            {"action": "tap", "coordinates": [205, 305]},
+        ]
+    )
+    state = DummyState(structured_decisions=decisions, latest_screenshot=temp_screenshot)
+
+    node = ValidatorNode(mock_context)
+    with patch("artemis.utils.image_diff.check_ui_change", return_value=True):
+        result = await node(state)
+
+    report = result["last_execution_result"]
+    assert report["burst_aborted"] is None
+    assert len(mock_mcp.calls_for("click")) == 2

@@ -33,7 +33,7 @@ from typing import Any
 
 from artemis.context import ArtemisContext
 from artemis.core.coordinates import CoordinateSpace, CoordinateTransform, PointRef
-from artemis.core.platform_extension import extension_from_context
+from artemis.core.platform_extension import extension_from_context, foreground_app
 from artemis.controllers.unified_controller import UnifiedMobileController
 from artemis.mcp.action_manifest import DEVICE_ACTIONS, ExtensionTool
 from artemis.mcp.action_types import ActionCode, ActionResult
@@ -234,10 +234,30 @@ class AdbActuator:
                     f"Cannot encode text on this platform: {exc}",
                     code=ActionCode.UNSUPPORTED,
                 )
+        focus_app = foreground_app(self.ctx)
         if target:
             nx, ny = target
-            x, y = self._to_px(nx, ny)
             coords = [int(nx), int(ny)]
+            if focus_app is not None:
+                inside = focus_app.contains(int(nx), int(ny))
+                if inside is False:
+                    # The point is outside the application that would receive the
+                    # keystrokes: clicking it raises somebody else's window and the text
+                    # follows the click (2026-11-19: a locator hit on the Terminal took
+                    # 66 characters and an Enter away from the browser).
+                    return ActionResult.failure(
+                        "input_text",
+                        f"Refusing to type: the click at [{nx}, {ny}] (normalized) is"
+                        f" outside {focus_app.describe()}'s windows, so the keystrokes"
+                        " would go to whichever window is under that point. Bring the"
+                        " target application to the front, click the field inside it, or"
+                        " re-observe and try again.",
+                        code=ActionCode.PRECONDITION_FAILED,
+                        incident="unexpected_focus_change",
+                        normalized_coordinates=coords,
+                        metrics={"foreground": focus_app.describe()},
+                    )
+            x, y = self._to_px(nx, ny)
             err = await ensure_focus_at_coords(self.controller, x, y)
             if err:
                 return ActionResult.failure(
@@ -245,6 +265,25 @@ class AdbActuator:
                     f"Error focusing element: {err}",
                     detail=str(err),
                     normalized_coordinates=coords,
+                )
+            after_focus = foreground_app(self.ctx)
+            if (
+                focus_app is not None
+                and after_focus is not None
+                and not after_focus.same_app(focus_app)
+            ):
+                # The focus click moved the keyboard somewhere else; typing now would
+                # send the text to the wrong application.
+                return ActionResult.failure(
+                    "input_text",
+                    f"Refusing to type: the focus click moved the frontmost application"
+                    f" from {focus_app.describe()} to {after_focus.describe()}; nothing"
+                    " was typed. Re-observe the screen and aim at the field inside the"
+                    " application you mean.",
+                    code=ActionCode.PRECONDITION_FAILED,
+                    incident="unexpected_focus_change",
+                    normalized_coordinates=coords,
+                    metrics={"foreground": after_focus.describe()},
                 )
         if clear_exist:
             if hasattr(self.controller, "erase_text") and not await self.controller.erase_text():

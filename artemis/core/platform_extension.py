@@ -17,6 +17,7 @@ from typing import Any, Protocol, runtime_checkable
 
 from artemis.core.capabilities import CapabilityId, CapabilityManifest, CapabilityState
 from artemis.core.keyboard import FALLBACK_VOCABULARY, KeyboardVocabulary
+from artemis.core.window import ForegroundApp, WindowInspectPort
 
 __all__ = [
     "AppLifecyclePort",
@@ -34,6 +35,7 @@ __all__ = [
     "TextInputPolicy",
     "extension_from_context",
     "extension_from_session",
+    "foreground_app",
     "vocabulary_for",
 ]
 
@@ -178,6 +180,10 @@ class PlatformExtension:
     #: ``None`` means "declared nothing": callers fall back to
     #: :data:`artemis.core.keyboard.FALLBACK_VOCABULARY`.
     keyboard: KeyboardVocabulary | None = None
+    #: The frontmost-application port (ADR-020). Installed only when the Profile can
+    #: actually answer for the target; its absence makes the focus guards dormant
+    #: rather than guessing.
+    window_inspect: WindowInspectPort | None = None
     metadata: dict[str, str] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
@@ -190,6 +196,24 @@ class PlatformExtension:
             raise ValueError("platform extension needs a CapabilityManifest")
         object.__setattr__(self, "metadata", dict(self.metadata or {}))
         self._check_keyboard_declaration()
+        self._check_window_inspect_declaration()
+
+    def _check_window_inspect_declaration(self) -> None:
+        """``window.inspect`` and its port arrive together (ADR-020), same rule as the
+        keyboard: a capability the Profile claims but cannot answer is worse than one
+        it never declared."""
+
+        declared = CapabilityId.WINDOW_INSPECT.value in set(self.capabilities.declared_ids)
+        if declared and self.window_inspect is None:
+            raise ValueError(
+                f"extension {self.extension_id!r} declares {CapabilityId.WINDOW_INSPECT.value}"
+                " but has no window_inspect port"
+            )
+        if self.window_inspect is not None and not declared:
+            raise ValueError(
+                f"extension {self.extension_id!r} carries a window_inspect port but does not"
+                f" declare {CapabilityId.WINDOW_INSPECT.value}"
+            )
 
     def _check_keyboard_declaration(self) -> None:
         """A declared keyboard and a declared vocabulary must arrive together (ADR-019).
@@ -260,3 +284,22 @@ def vocabulary_for(ctx: Any | None) -> KeyboardVocabulary:
     extension = extension_from_context(ctx)
     vocabulary = getattr(extension, "keyboard", None) if extension is not None else None
     return vocabulary if isinstance(vocabulary, KeyboardVocabulary) else FALLBACK_VOCABULARY
+
+
+def foreground_app(ctx: Any | None) -> ForegroundApp | None:
+    """The frontmost application, or ``None`` when this target cannot report it.
+
+    ``None`` is the "guard dormant" value that every caller must fall through on: an
+    Android/iOS target and a remote Mac have no such port, and a failed read must not
+    be mistaken for "the application changed" (ADR-020 §3).
+    """
+
+    extension = extension_from_context(ctx)
+    port = getattr(extension, "window_inspect", None) if extension is not None else None
+    if port is None:
+        return None
+    try:
+        app = port.foreground()
+    except (OSError, RuntimeError, ValueError, AttributeError):
+        return None
+    return app if isinstance(app, ForegroundApp) else None

@@ -53,6 +53,7 @@ from artemis.agents.validator.incidents import (
     open_incident,
 )
 from artemis.data_engine.ids import ActionEvidence, ArtifactRef, DataIds
+from artemis.core.platform_extension import foreground_app
 from artemis.data_engine.trace import CURRENT_TRACE_ID
 from artemis.graph.state import State
 from artemis.utils.coordinates import normalize_action_dict
@@ -645,8 +646,30 @@ async def run_validation_loop(node, state: State) -> dict:
     incident: dict | None = None
     success = False
     index = 0
+    abort_reason: str | None = None
+
+    # A burst fires several actions against ONE frame. If an earlier action changes
+    # which application is frontmost, the later coordinates belong to a screen that no
+    # longer exists -- on 2026-11-19 a bad locator hit raised the full-screen Terminal
+    # over Safari and the rest of the burst typed into it (ADR-020). The baseline is
+    # read once, at the screen the burst was planned from.
+    baseline_app = foreground_app(ctx) if burst else None
 
     while actions_to_execute:
+        if baseline_app is not None and index > 0:
+            current_app = foreground_app(ctx)
+            if current_app is not None and not current_app.same_app(baseline_app):
+                abort_reason = (
+                    f"the foreground application changed"
+                    f" ({baseline_app.describe()} -> {current_app.describe()})"
+                )
+                logger.warning(
+                    f"Fast-action burst aborted before action {index + 1}"
+                    f"/{total_actions}: {abort_reason}. The remaining actions were not"
+                    " sent; re-observe before retrying."
+                )
+                break
+
         action_item = actions_to_execute.pop(0)
         action_name = action_item.get("action")
 
@@ -700,7 +723,10 @@ async def run_validation_loop(node, state: State) -> dict:
     # Append any skipped actions to the execution log
     for skipped in actions_to_execute:
         skipped_copy = dict(skipped)
-        skipped_copy["attempts"] = [BURST_SKIPPED_MARKER if burst else "Skipped"]
+        if burst and abort_reason:
+            skipped_copy["attempts"] = [f"{BURST_SKIPPED_MARKER}: {abort_reason}"]
+        else:
+            skipped_copy["attempts"] = [BURST_SKIPPED_MARKER if burst else "Skipped"]
         execution.append(skipped_copy)
 
     report = {
@@ -708,6 +734,7 @@ async def run_validation_loop(node, state: State) -> dict:
         "status": "dispatched" if success else "failed",
         "burst": burst,
         "incident": incident,
+        "burst_aborted": abort_reason,
     }
 
     # Determine if a distinct post-action screenshot was captured

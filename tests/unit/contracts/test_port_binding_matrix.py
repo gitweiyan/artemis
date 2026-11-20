@@ -54,6 +54,10 @@ BINDINGS: dict[str, tuple[str, str]] = {
         "artemis.drivers.ios.extension:IOSPlatformExtension",
         "tests/unit/devices/test_platform_extension.py",
     ),
+    "WindowInspectPort": (
+        "artemis.drivers.macos.window_inspect:MacosWindowInspect",
+        "tests/unit/drivers/test_macos_window_inspect.py",
+    ),
     # reflex Protocol contracts are exercised by their own adapter suites
     "Capture": ("artemis.reflex.capture:UvcCapture", "tests/unit/reflex/test_capture_uvc.py"),
     "Control": ("artemis.adapters.legacy_control:Esp32HidControl", "tests/unit/reflex/test_control_esp32.py"),

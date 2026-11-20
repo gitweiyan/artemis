@@ -42,6 +42,7 @@
 | ADR-017 | [L2 动作执行唯一入口（ActionService）与兼容层规则](ADR-017-l2-action-entry.md) | I1 修复；后续 Port/实现替换类迁移 | **Accepted**（2026-11-18） |
 | ADR-018 | [桌面目标滚动手段（wheel）与 ScrollModel](ADR-018-desktop-scroll-means.md) | uvc_hid 桌面滚动；`InteractionPolicy` | **Accepted**（2026-11-18） |
 | ADR-019 | [键盘词汇、作用域与线层解析（KeyboardVocabulary）](ADR-019-keyboard-vocabulary.md) | `press_key` 声明/校验/提示词投影；ADR-020（App 配方 + `window.inspect`）的前置 | **Accepted**（2026-11-19） |
+| ADR-020 | [前台应用观测（WindowInspect）与焦点守卫](ADR-020-window-inspect-focus-guards.md) | 连发失效检测；`input_text` 归属/连续性断言；app 级键门控的前置 | **Accepted**（2026-11-19） |
 
 ## 推荐决策顺序
 

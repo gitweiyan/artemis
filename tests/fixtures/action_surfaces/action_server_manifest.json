@@ -38,7 +38,8 @@
             "DEVICE_ERROR",
             "PACKAGE_NOT_FOUND",
             "TIMEOUT",
-            "UNSUPPORTED"
+            "UNSUPPORTED",
+            "PRECONDITION_FAILED"
           ],
           "title": "ActionCode",
           "type": "string"
@@ -182,7 +183,8 @@
             "DEVICE_ERROR",
             "PACKAGE_NOT_FOUND",
             "TIMEOUT",
-            "UNSUPPORTED"
+            "UNSUPPORTED",
+            "PRECONDITION_FAILED"
           ],
           "title": "ActionCode",
           "type": "string"
@@ -323,7 +325,8 @@
             "DEVICE_ERROR",
             "PACKAGE_NOT_FOUND",
             "TIMEOUT",
-            "UNSUPPORTED"
+            "UNSUPPORTED",
+            "PRECONDITION_FAILED"
           ],
           "title": "ActionCode",
           "type": "string"
@@ -476,7 +479,8 @@
             "DEVICE_ERROR",
             "PACKAGE_NOT_FOUND",
             "TIMEOUT",
-            "UNSUPPORTED"
+            "UNSUPPORTED",
+            "PRECONDITION_FAILED"
           ],
           "title": "ActionCode",
           "type": "string"
@@ -625,7 +629,8 @@
             "DEVICE_ERROR",
             "PACKAGE_NOT_FOUND",
             "TIMEOUT",
-            "UNSUPPORTED"
+            "UNSUPPORTED",
+            "PRECONDITION_FAILED"
           ],
           "title": "ActionCode",
           "type": "string"
@@ -758,7 +763,8 @@
             "DEVICE_ERROR",
             "PACKAGE_NOT_FOUND",
             "TIMEOUT",
-            "UNSUPPORTED"
+            "UNSUPPORTED",
+            "PRECONDITION_FAILED"
           ],
           "title": "ActionCode",
           "type": "string"
@@ -896,7 +902,8 @@
             "DEVICE_ERROR",
             "PACKAGE_NOT_FOUND",
             "TIMEOUT",
-            "UNSUPPORTED"
+            "UNSUPPORTED",
+            "PRECONDITION_FAILED"
           ],
           "title": "ActionCode",
           "type": "string"
@@ -1029,7 +1036,8 @@
             "DEVICE_ERROR",
             "PACKAGE_NOT_FOUND",
             "TIMEOUT",
-            "UNSUPPORTED"
+            "UNSUPPORTED",
+            "PRECONDITION_FAILED"
           ],
           "title": "ActionCode",
           "type": "string"
@@ -1172,7 +1180,8 @@
             "DEVICE_ERROR",
             "PACKAGE_NOT_FOUND",
             "TIMEOUT",
-            "UNSUPPORTED"
+            "UNSUPPORTED",
+            "PRECONDITION_FAILED"
           ],
           "title": "ActionCode",
           "type": "string"
@@ -1305,7 +1314,8 @@
             "DEVICE_ERROR",
             "PACKAGE_NOT_FOUND",
             "TIMEOUT",
-            "UNSUPPORTED"
+            "UNSUPPORTED",
+            "PRECONDITION_FAILED"
           ],
           "title": "ActionCode",
           "type": "string"
@@ -1430,7 +1440,8 @@
             "DEVICE_ERROR",
             "PACKAGE_NOT_FOUND",
             "TIMEOUT",
-            "UNSUPPORTED"
+            "UNSUPPORTED",
+            "PRECONDITION_FAILED"
           ],
           "title": "ActionCode",
           "type": "string"
@@ -1555,7 +1566,8 @@
             "DEVICE_ERROR",
             "PACKAGE_NOT_FOUND",
             "TIMEOUT",
-            "UNSUPPORTED"
+            "UNSUPPORTED",
+            "PRECONDITION_FAILED"
           ],
           "title": "ActionCode",
           "type": "string"
@@ -1691,7 +1703,8 @@
             "DEVICE_ERROR",
             "PACKAGE_NOT_FOUND",
             "TIMEOUT",
-            "UNSUPPORTED"
+            "UNSUPPORTED",
+            "PRECONDITION_FAILED"
           ],
           "title": "ActionCode",
           "type": "string"
@@ -1827,7 +1840,8 @@
             "DEVICE_ERROR",
             "PACKAGE_NOT_FOUND",
             "TIMEOUT",
-            "UNSUPPORTED"
+            "UNSUPPORTED",
+            "PRECONDITION_FAILED"
           ],
           "title": "ActionCode",
           "type": "string"

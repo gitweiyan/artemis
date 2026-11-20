@@ -38,6 +38,10 @@ class ActionCode(str, Enum):
     PACKAGE_NOT_FOUND = "PACKAGE_NOT_FOUND"
     TIMEOUT = "TIMEOUT"
     UNSUPPORTED = "UNSUPPORTED"
+    #: The action was refused before dispatch because a precondition did not hold
+    #: (ADR-020: the frontmost application changed, or the click was not inside the
+    #: application the text would go to). Nothing was sent to the device.
+    PRECONDITION_FAILED = "PRECONDITION_FAILED"
 
 
 class ActionResult(BaseModel):

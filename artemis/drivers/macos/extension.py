@@ -179,8 +179,12 @@ class MacosPlatformExtension(PlatformExtension):
 
     @classmethod
     def build(
-        cls, control, *, sink=None, capture=None, locator=None
+        cls, control, *, sink=None, capture=None, locator=None, window_inspect=None
     ) -> MacosPlatformExtension:
+        if window_inspect is None:
+            from artemis.drivers.macos.window_inspect import build_macos_window_inspect
+
+            window_inspect = build_macos_window_inspect()
         capabilities = CapabilityManifest(
             adapter_id=MACOS_EXTENSION_ID,
             adapter_version="1",
@@ -191,6 +195,18 @@ class MacosPlatformExtension(PlatformExtension):
                 *(
                     (CapabilityDeclaration(CapabilityId.GROUNDING_LOCATE),)
                     if locator is not None
+                    else ()
+                ),
+                *(
+                    # Declared with its precondition: the answer describes this machine,
+                    # which is the target only when the rig drives itself (ADR-020).
+                    (
+                        CapabilityDeclaration(
+                            CapabilityId.WINDOW_INSPECT,
+                            preconditions=("host==target",),
+                        ),
+                    )
+                    if window_inspect is not None
                     else ()
                 ),
             ),
@@ -208,6 +224,7 @@ class MacosPlatformExtension(PlatformExtension):
                 sections=(_MACOS_PROMPT_SECTION,),
             ),
             keyboard=MACOS_VOCABULARY,
+            window_inspect=window_inspect,
             metadata={
                 "role_title": "macOS Device Operator (HDMI capture + USB HID)",
                 "device_noun": "Mac",
@@ -215,5 +232,9 @@ class MacosPlatformExtension(PlatformExtension):
         )
 
 
-def build_macos_extension(control, *, sink=None, capture=None, locator=None) -> MacosPlatformExtension:
-    return MacosPlatformExtension.build(control, sink=sink, capture=capture, locator=locator)
+def build_macos_extension(
+    control, *, sink=None, capture=None, locator=None, window_inspect=None
+) -> MacosPlatformExtension:
+    return MacosPlatformExtension.build(
+        control, sink=sink, capture=capture, locator=locator, window_inspect=window_inspect
+    )
