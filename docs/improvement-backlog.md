@@ -427,8 +427,8 @@ playbook 同步：§1 新增“换手机后整体偏移”症状行、§2 记阈
 |---|---|---|
 | I1 | 键盘词汇单一来源：`SUPPORTED_PRESS_KEYS` 由 Profile 能力声明 + `KEY_NAMES/KEY_SHORTCUTS` 生成，schema enum 与白名单同源；macOS 声明 `address_bar/new_tab/new_window/refresh/select_all/previous_input_source/next_input_source/escape`；新增 `tests/unit/contracts/test_press_key_vocabulary.py`（提示词/schema/运行期三处一致，反向自证"删一个键即红"） | ✅ 已完成：24f1e38（**ADR-019**，`docs/adr/ADR-019-keyboard-vocabulary.md`，Accepted 2026-11-19）；`artemis/core/keyboard.py`（`KeyBinding`/`KeyboardVocabulary`/`resolve_press_key`/`FALLBACK_VOCABULARY`）、`PlatformExtension.keyboard` + `vocabulary_for()`、`drivers/macos/extension.py` 与 `drivers/ios/extension.py` 各一份词汇、`operator_shell_tool(keys=…)` 按 Profile 投影 enum、两条执行入口统一解析、macOS 提示词改说 `address_bar/new_tab/new_window`；`tests/unit/contracts/test_press_key_vocabulary.py`（34 条）+ `tests/unit/devices/test_platform_extension.py`（+3 条声明一致性）；两把小锁：core 关闭目录 `AppFamily`（`{"browsers"}` 构造即红）、`PlatformExtension` 断言 `keyboard.key` 声明 ⇔ 词汇非空；反向自证：把 `address_bar` 改名 → **7 条同时红**（词汇自洽/解析/schema/提示词/Operator 翻译）。真机未验证（未在真 Mac 上按过 `address_bar`）；ADR-020（`window.inspect` + App 配方 + `PromptSection.requires`）是 I2/I3/I4 的前置 |
 | I2 | Locate 提到前置校验之前（precheck 必须吃"即将 amove 的点"），`model_point` 写进 action metadata | ⏳ 待决策 |
-| I3 | Grounding 命中加"窗口归属门"：点击后 200 ms 内前台窗口变化或命中点落在非目标窗口包围盒内 → `unexpected_focus_change` 中止后续键入（分两期，先用像素/OCR 粗判） | ⏳ 待决策 |
-| I4 | `input_text` 前置断言（fail-closed）：最近一次点击成功 + locate 描述一致 + 观察帧有焦点光标，缺一即拒绝键入 | ⏳ 待决策 |
+| I3 | Grounding 命中加"窗口归属门"：点击后 200 ms 内前台窗口变化或命中点落在非目标窗口包围盒内 → `unexpected_focus_change` 中止后续键入（分两期，先用像素/OCR 粗判） | 🟡 部分：cb99702（ADR-020）落地 `input_text` 的归属断言（目标点在前台应用窗口并集之外即拒绝，连点击都不发）+ 点击后前台变化即拒绝键入；`tests/unit/contracts/test_focus_guards.py`(4)。**未做**：`click` 的归属门（菜单栏/对话框误拒风险，待 app 配方一起设计）；app 级键按前台门控（ADR-019 §2.7） |
+| I4 | `input_text` 前置断言（fail-closed）：最近一次点击成功 + locate 描述一致 + 观察帧有焦点光标，缺一即拒绝键入 | 🟡 部分：cb99702（ADR-020）落地"前台应用未变 + 目标点在前台应用窗口内"两条；**未做**：locate 描述一致性校验、插入符/回读校验（§8 I4）；无 `window.inspect` 端口的目标（Android/iOS/远程 Mac）保持 dormant，行为不变 |
 | I5 | click outcome 同时给出派发点与模型点（`Tapped at [583,56]（你的点 [999,77] 已被 locator 改写）`），trace metadata 带 `locate_anything.model_point`（现全 trace 0 处） | ⏳ 待决策 |
 | I6 | 同错 2 次强制换路径（复现 §14 I5 / §15 I5，仍未落地）：按本轮轨迹会在 16:47:19 截断第二次键入，省约 90 s 与一次 shell 输入 | ⏳ 待决策 |
 | I7 | 台账门改为同一轮内"记账 + 重发"（或与动作合并为一次工具调用），阈值从"4 个动作轮"改为按耗时（45 s 未推进） | ⏳ 待决策 |
@@ -436,5 +436,6 @@ playbook 同步：§1 新增“换手机后整体偏移”症状行、§2 记阈
 | I9 | 观测层旧账：① `trace_export` 复制 note 仍失败（本轮 3 个 note、`notes=0`，与 §14 I7 同一缺陷）；② IPC 预览端口连不上只记一次并降 debug，同时把"按键被拒 / 台账拦下"纳入 `degradations.failure_counts`（本轮 20 条 warning 里一条都没有） | ⏳ 待决策 |
 | I10 | "不可达判定"：登录墙/售完无价格且 0 航班条目、连续两次观察无变化即 `[!]` 并 `report_task_status(blocked)`，不再刷新 | ⏳ 待决策 |
 | K1–K4 | 沉淀候选（桌面共享键盘只有一个焦点 / 键盘词汇三处一致性 / 校验点必须等于派发点 / `tools/focus_probe.py`） | ⏳ 未沉淀 |
+| I11（复盘后追加） | **连发失效检测**：连发开始前记一次前台应用，之后每个成员派发前重读；变了即中止整串、其余标 `Skipped (burst aborted): <原因>`、report 带 `burst_aborted` | ✅ 已完成：cb99702（ADR-020）· `artemis/agents/validator/execution_loop.py` · `artemis/core/window.py` · `artemis/drivers/macos/window_inspect.py`；`tests/unit/agents/test_validator.py`(+2)、`tests/unit/core/test_window.py`(5)、`tests/unit/drivers/test_macos_window_inspect.py`(9)；反向自证：短路守卫 → 3 条红。**真机未验证**：尚无一次真机运行产出 `window.inspect` 观测 |
 
 **与既有台账的关系**：I6 与 §14 I5、§15 I5 是同一项（"同错 2 次换路径"），第三次提出，本轮证据是 macOS 桌面（3 次键入 URL + 2 次点 Dock），仍未落地；I9① 与 §14 I7 是同一缺陷（归档 note 复制失败），本轮再次复现，`notes=0`；I2 与 §14 I3（像素前置校验改用 ObservationPort、不可用即拒绝）同族但不同层——前者是"校验点选错对象"，后者是"校验数据源缺失"，保留为独立项；I8 是 §14 I8 在连发场景的另一半，二者共享 `observation_clock.warn_after_seconds()` 单一来源。
