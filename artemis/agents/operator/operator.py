@@ -20,6 +20,7 @@ from langchain_core.messages import SystemMessage, ToolMessage
 from langchain_core.tools import BaseTool
 
 from artemis.core.tool_failure import is_tool_failure
+from artemis.core.platform_extension import vocabulary_for
 from artemis.context import ArtemisContext
 from artemis.data_engine.trace import (
     TraceSpan,
@@ -73,8 +74,10 @@ DEFERRING_TOOLS = {
     "ask_explorer",
 }
 
-# Bare key names press_key accepts (case-insensitive, optional KEYCODE_ prefix).
-SUPPORTED_PRESS_KEYS = ("ENTER", "BACK", "HOME", "APP_SWITCH")
+# Bare key names press_key accepts are no longer a table of their own: they come from
+# the Profile's KeyboardVocabulary (ADR-019), read through
+# ``artemis.core.platform_extension.vocabulary_for``. A target with no declared
+# vocabulary falls back to the historical four names plus raw KEYCODE_* passthrough.
 
 from artemis.agents.operator.prompts import (
     OPERATOR_MAX_TOOL_ITERATIONS,
@@ -915,8 +918,14 @@ class OperatorNode:
         # is simply never declared (and the prompt assembly drops its teaching
         # segments in lockstep).
         available_actions = self._available_device_actions()
+        keyboard_keys = tuple(vocabulary_for(self.ctx).key_list)
         all_tools = [
-            operator_shell_tool(name) for name in OPERATOR_SHELL_ORDER if name in available_actions
+            operator_shell_tool(
+                name,
+                keys=keyboard_keys if name == "press_key" else None,
+            )
+            for name in OPERATOR_SHELL_ORDER
+            if name in available_actions
         ] + self.tools
 
         # 5. Mount the task-output analyzer and collect background ADB task state.
@@ -1361,16 +1370,28 @@ class OperatorNode:
                     f"Error: 'key' must be a string, got {type(key).__name__}.",
                 )
 
-            normalized_key = key.strip().upper()
-            if normalized_key.startswith("KEYCODE_"):
-                normalized_key = normalized_key[len("KEYCODE_") :]
-            if normalized_key not in SUPPORTED_PRESS_KEYS:
-                return (
-                    [],
-                    f"Error: Unsupported key '{key}'. Supported keys:"
-                    f" {', '.join(SUPPORTED_PRESS_KEYS)}.",
-                )
-            return [{"action": "press_key", "keycode": f"KEYCODE_{normalized_key}"}], None
+            # The accepted set is the Profile's, not a constant in this file
+            # (ADR-019). Validation uses the same vocabulary the action executors
+            # resolve against, so translating here and enforcing there cannot drift.
+            # The recorded keycode stays the *semantic* name; turning it into a wire
+            # chord is the executor's single translation point.
+            from artemis.core.keyboard import KEYCODE_PREFIX, UnsupportedKey
+            from artemis.core.platform_extension import vocabulary_for
+
+            vocabulary = vocabulary_for(self.ctx)
+            binding = vocabulary.binding(key)
+            if binding is not None:
+                return [{"action": "press_key", "keycode": f"KEYCODE_{binding.key.upper()}"}], None
+
+            raw = str(key).strip()
+            if vocabulary.raw_keys and (
+                raw.lower().startswith(KEYCODE_PREFIX) or raw.isdigit()
+            ):
+                # Raw key-event passthrough (Android): keep the historical form.
+                literal = raw.upper() if raw.lower().startswith(KEYCODE_PREFIX) else f"KEYCODE_{raw}"
+                return [{"action": "press_key", "keycode": literal}], None
+
+            return [], f"Error: {UnsupportedKey(key, vocabulary.key_list)}"
 
         elif tool_name == "manage_app":
             action = args.get("action")

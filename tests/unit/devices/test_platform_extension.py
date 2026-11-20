@@ -9,6 +9,7 @@ from artemis.core.capabilities import (
     CapabilityId,
     CapabilityManifest,
 )
+from artemis.core.keyboard import KeyBinding, KeyboardVocabulary
 from artemis.core.platform_extension import (
     AppLifecycleResult,
     ExtensionPortUnavailable,
@@ -26,6 +27,10 @@ def _manifest(*capabilities: CapabilityId) -> CapabilityManifest:
         adapter_version="1.0",
         declarations=tuple(CapabilityDeclaration(item) for item in capabilities),
     )
+
+
+def _keyboard() -> KeyboardVocabulary:
+    return KeyboardVocabulary(adapter_id="ext.test.keyboard", bindings=(KeyBinding("enter"),))
 
 
 class FakeAppLifecycle:
@@ -76,6 +81,7 @@ def test_extension_exposes_ports_and_declared_capabilities():
         capabilities=_manifest(CapabilityId.APP_LAUNCH, CapabilityId.KEYBOARD_KEY),
         app_lifecycle=lifecycle,
         navigation=navigation,
+        keyboard=_keyboard(),
     )
 
     assert extension.extension_id == "ios.test"
@@ -143,3 +149,37 @@ def test_permission_status_uses_the_capability_state_vocabulary():
     assert status.state.value == "available"
     with pytest.raises(ValueError):
         PermissionStatus("assistive_touch", "enabled")
+
+
+# --- ADR-019: the keyboard declaration and its vocabulary arrive together -------------
+
+
+def test_a_declared_keyboard_must_say_which_keys_it_presses():
+    with pytest.raises(ValueError, match="no keyboard vocabulary"):
+        PlatformExtension(
+            extension_id="test.declared",
+            platform_family="test",
+            capabilities=_manifest(CapabilityId.KEYBOARD_KEY),
+        )
+
+
+def test_a_vocabulary_without_the_capability_declaration_is_a_contradiction():
+    with pytest.raises(ValueError, match="does not\\s+declare keyboard.key"):
+        PlatformExtension(
+            extension_id="test.undeclared",
+            platform_family="test",
+            capabilities=_manifest(CapabilityId.APP_LAUNCH),
+            keyboard=_keyboard(),
+        )
+
+
+def test_a_consistent_extension_is_accepted():
+    extension = PlatformExtension(
+        extension_id="test.consistent",
+        platform_family="test",
+        capabilities=_manifest(CapabilityId.KEYBOARD_KEY),
+        keyboard=_keyboard(),
+    )
+
+    assert extension.keyboard is not None
+    assert extension.supports(CapabilityId.KEYBOARD_KEY)

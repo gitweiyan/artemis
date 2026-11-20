@@ -17,6 +17,7 @@ from artemis.core.capabilities import (
     CapabilityId,
     CapabilityManifest,
 )
+from artemis.core.keyboard import KeyBinding, KeyboardVocabulary
 from artemis.core.platform_extension import (
     AppLifecycleResult,
     PlatformExtension,
@@ -29,6 +30,7 @@ from artemis.drivers.ios.apps import IOSAppLauncher
 from artemis.text.pinyin import to_ascii_input
 
 __all__ = [
+    "IOS_VOCABULARY",
     "IOSAppLifecycle",
     "IOSNavigation",
     "IOSPlatformExtension",
@@ -36,6 +38,31 @@ __all__ = [
     "IOSTextInput",
     "build_ios_extension",
 ]
+
+#: iOS declares no app-scoped key: an iPhone has no per-app shortcut vocabulary this
+#: board can rely on, and there is no foreground-app observation to gate one with. What
+#: it does declare is exactly what the keyboard rules below teach (ADR-019).
+IOS_VOCABULARY = KeyboardVocabulary(
+    adapter_id="ios.extension",
+    bindings=(
+        KeyBinding("enter"),
+        KeyBinding("escape"),
+        KeyBinding("tab"),
+        KeyBinding("shift_tab", chord="shift+tab"),
+        KeyBinding("space"),
+        KeyBinding("delete"),
+        KeyBinding("up"),
+        KeyBinding("down"),
+        KeyBinding("left"),
+        KeyBinding("right"),
+        KeyBinding("select_all", chord="cmd+a"),
+        KeyBinding("home"),  # Cmd+H
+        KeyBinding("app_switch"),  # Cmd+Tab
+        KeyBinding("search"),  # Cmd+Space (Spotlight)
+        KeyBinding("close", destructive=True),  # Cmd+W
+        KeyBinding("back", route="navigation"),  # left-edge drag, not a key
+    ),
+)
 
 # The keyboard rules are Profile data: `drivers/ios/extension.py` owns the one copy and
 # injects it through `PromptGuidance` (ADR-010 D7).
@@ -199,6 +226,7 @@ class IOSPlatformExtension(PlatformExtension):
                 guidance_id="ios.keyboard",
                 sections=(_IOS_PROMPT_SECTION,),
             ),
+            keyboard=IOS_VOCABULARY,
             # What the agent calls itself and the noun it uses for the target: prompt
             # wording is Profile data, never a platform branch inside L2 (contract §2).
             metadata={

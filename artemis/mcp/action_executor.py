@@ -458,7 +458,16 @@ class McpActionExecutor:
             return self._translate_swipe(args, state, index_elements=index_elements)
 
         if raw_name == "press_key":
-            return "press_key", {"key": args.get("key", "BACK")}, None, {}
+            # The same single translation point as DeviceActionService (ADR-019):
+            # semantic name in, wire chord out, undeclared name refused with a list.
+            from artemis.core.keyboard import UnsupportedKey, resolve_press_key
+            from artemis.core.platform_extension import vocabulary_for
+
+            try:
+                key = resolve_press_key(args.get("key", "BACK"), vocabulary_for(self.ctx))
+            except UnsupportedKey as unsupported:
+                raise _ArgError(str(unsupported)) from unsupported
+            return "press_key", {"key": key}, None, {}
 
         if raw_name == "manage_app":
             return (

@@ -764,37 +764,59 @@ def exception_prefix(action: str) -> str:
 
 
 @cache
-def _operator_args_model(name: str):
-    """Builds (once) the pydantic argument model for an operator shell."""
+def _operator_args_model(name: str, keys: tuple[str, ...] = ()):
+    """Builds (once) the pydantic argument model for an operator shell.
+
+    ``keys`` narrows the ``key`` parameter to the Profile's declared keyboard
+    vocabulary (ADR-019): a target that can only press four names must not be told
+    about fourteen, and the schema is the only place the model reads that list before
+    it acts.
+    """
     dialect = ACTION_SPECS[name].operator
     if dialect is None:
         raise ValueError(f"Action '{name}' has no operator dialect.")
     fields: dict[str, Any] = {}
     for p in dialect.params:
+        annotation = p.annotation
+        if keys and p.name == "key":
+            annotation = Literal[keys]
         if p.required:
-            fields[p.name] = (p.annotation, Field(description=p.description))
+            fields[p.name] = (annotation, Field(description=p.description))
         else:
             fields[p.name] = (
-                p.annotation,
+                annotation,
                 Field(default=p.default, description=p.description),
             )
     return create_model(name, **fields)
 
 
-def operator_shell_tool(name: str) -> StructuredTool:
+def operator_shell_tool(name: str, *, keys: tuple[str, ...] | None = None) -> StructuredTool:
     """Builds the Operator's declaration-only shell for one action.
 
     The body is never executed by the Operator loop -- action calls are translated
     into structured decisions instead -- but returns the historical marker string for
     any caller that does invoke it.
+
+    ``keys`` projects a Profile's keyboard vocabulary onto the declaration (ADR-019).
+    Without it the shell is the historical static definition, which is what the
+    golden surface fixtures pin; the Operator passes the vocabulary it resolved for
+    the running target, so the model sees exactly what the platform can press.
     """
     dialect = ACTION_SPECS[name].operator
     if dialect is None:
         raise ValueError(f"Action '{name}' has no operator dialect.")
+    key_names = tuple(keys or ())
+    description = dialect.description
+    if key_names and any(p.name == "key" for p in dialect.params):
+        description = (
+            "Press a device key or shortcut. Everything this target can press: "
+            + ", ".join(key_names)
+            + "."
+        )
     return StructuredTool(
         name=name,
-        description=dialect.description,
-        args_schema=_operator_args_model(name),
+        description=description,
+        args_schema=_operator_args_model(name, key_names),
         func=lambda **kwargs: "Action Recorded",
     )
 

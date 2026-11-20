@@ -15,7 +15,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, Protocol, runtime_checkable
 
-from artemis.core.capabilities import CapabilityManifest, CapabilityState
+from artemis.core.capabilities import CapabilityId, CapabilityManifest, CapabilityState
+from artemis.core.keyboard import FALLBACK_VOCABULARY, KeyboardVocabulary
 
 __all__ = [
     "AppLifecyclePort",
@@ -33,6 +34,7 @@ __all__ = [
     "TextInputPolicy",
     "extension_from_context",
     "extension_from_session",
+    "vocabulary_for",
 ]
 
 
@@ -172,6 +174,10 @@ class PlatformExtension:
     grounding: TargetLocator | None = None
     prompt_guidance: PromptGuidance | None = None
     permissions: PermissionChecks | None = None
+    #: The keys this Profile can press, with their scope and wire chord (ADR-019).
+    #: ``None`` means "declared nothing": callers fall back to
+    #: :data:`artemis.core.keyboard.FALLBACK_VOCABULARY`.
+    keyboard: KeyboardVocabulary | None = None
     metadata: dict[str, str] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
@@ -183,6 +189,29 @@ class PlatformExtension:
         if self.capabilities is None:
             raise ValueError("platform extension needs a CapabilityManifest")
         object.__setattr__(self, "metadata", dict(self.metadata or {}))
+        self._check_keyboard_declaration()
+
+    def _check_keyboard_declaration(self) -> None:
+        """A declared keyboard and a declared vocabulary must arrive together (ADR-019).
+
+        ``keyboard.key`` says the target can press keys; the vocabulary says which ones.
+        Declaring one without the other is how the model ends up with a schema that
+        lists keys the Profile never enumerated (or a Profile listing keys the
+        capability view says do not exist) -- the exact divergence ADR-019 removed.
+        Targets with no extension at all keep the conservative four-key fallback.
+        """
+
+        declared = CapabilityId.KEYBOARD_KEY.value in set(self.capabilities.declared_ids)
+        if declared and self.keyboard is None:
+            raise ValueError(
+                f"extension {self.extension_id!r} declares {CapabilityId.KEYBOARD_KEY.value}"
+                " but no keyboard vocabulary: say which keys it can press"
+            )
+        if self.keyboard is not None and not declared:
+            raise ValueError(
+                f"extension {self.extension_id!r} carries a keyboard vocabulary but does not"
+                f" declare {CapabilityId.KEYBOARD_KEY.value}"
+            )
 
     @property
     def declared(self) -> tuple[str, ...]:
@@ -216,3 +245,18 @@ def extension_from_context(ctx: Any | None) -> PlatformExtension | None:
     """Read the Profile-provided extension from an Artemis/device context."""
 
     return extension_from_session(getattr(ctx, "device_session", None))
+
+
+def vocabulary_for(ctx: Any | None) -> KeyboardVocabulary:
+    """The keyboard vocabulary in force for ``ctx`` (ADR-019).
+
+    A target without an extension -- and every target whose Profile declares no
+    vocabulary -- gets :data:`FALLBACK_VOCABULARY`, which is exactly the four names
+    the Operator has always accepted plus the raw ``KEYCODE_*`` passthrough. That
+    keeps Android's behaviour unchanged while the platforms that declare a
+    vocabulary get the model-facing list generated from it.
+    """
+
+    extension = extension_from_context(ctx)
+    vocabulary = getattr(extension, "keyboard", None) if extension is not None else None
+    return vocabulary if isinstance(vocabulary, KeyboardVocabulary) else FALLBACK_VOCABULARY

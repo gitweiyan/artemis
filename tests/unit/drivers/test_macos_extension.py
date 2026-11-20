@@ -130,8 +130,12 @@ def test_the_guidance_speaks_macos_and_not_ios():
 
     assert guidance is not None
     body = "\n".join(section.body for section in guidance.sections)
-    assert "cmd+l" in body
-    assert "Spotlight" in body or "manage_app" in body
+    # ADR-019: the guidance teaches the agent dialect, never the wire chord. ``cmd+l``
+    # used to be taught here while the Operator rejected it, which is how the
+    # 2026-11-19 run was pushed from the address bar into a locator hit on a terminal.
+    assert 'press_key(key="address_bar")' in body
+    assert 'press_key(key="cmd+l")' not in body
+    assert "spotlight" in body.lower() or "manage_app" in body
     assert "AssistiveTouch" not in body
 
 

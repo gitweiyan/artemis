@@ -416,3 +416,25 @@ playbook 同步：§1 新增“换手机后整体偏移”症状行、§2 记阈
 | 报告项 | 内容 | 状态 |
 |---|---|---|
 | I12 | 把"模型点 / locator 点 / 实际派发点 / 截图 / 结果"沉淀为可统计的评测集，并持续累积 | ✅ 已完成：`artemis/grounding/dataset.py`（抽取 + 打分）、`tools/grounding_dataset.py`（build/report/stats/show）、`artemis/grounding/capture.py` + `interfaces/cli/commands/run.py` 的收尾钩子、`make grounding`；`tests/unit/grounding/`(10)；首份报告 `reports/grounding-eval-20261119.html`（46 样本 / 15 有 locator，score 68/100，大位移 40%） |
+
+## 16. 2026-11-19 复盘（携程机票第三轮取消）落地记录
+
+来源：`reports/复盘-20261119-携程机票第三轮取消.html`（24 条时间线 / 8 个问题 / 7 类根因 / 10 个改进项，决策列交付时全为「待决策」）。原始轨迹 `traces/d3ff88b4-61db-415c-9cbd-b1bfcec32712_FAIL_2026-11-19T16-45-13/`（14 步 / 357.2 s / `cancelled`，操作人 16:51:10 按 Stop）与 `traces/data_engine.db` session `d3ff88b4-61db-415c-9cbd-b1bfcec32712`（826 条 trace，其中 llm_call 52 次 / 244.5 s / prompt 603,034 tokens）。状态以本节为准。
+
+**一句话**：不是"点不准"，而是"键盘能力有三份互相矛盾的声明 + 点击落点没有窗口归属校验"——`cmd+l` 被 Profile 提示词推荐、被 Operator 的 4 键白名单拒绝，模型被迫走指针；Locate 两次把 Safari 地址栏指到 Terminal（`[173,54]`/`[173,56]`，正确值 `[583,56]`），点击激活 Terminal 后把 URL 与回车送进了运行机自己的 shell；而像素前置校验校验的是模型自报的 `[1671,83]`（屏幕右缘），0.97 置信度为一个距实际派发点 410 px 的点背书。
+
+| 报告项 | 内容 | 状态 |
+|---|---|---|
+| I1 | 键盘词汇单一来源：`SUPPORTED_PRESS_KEYS` 由 Profile 能力声明 + `KEY_NAMES/KEY_SHORTCUTS` 生成，schema enum 与白名单同源；macOS 声明 `address_bar/new_tab/new_window/refresh/select_all/previous_input_source/next_input_source/escape`；新增 `tests/unit/contracts/test_press_key_vocabulary.py`（提示词/schema/运行期三处一致，反向自证"删一个键即红"） | 🟡 已实现·待提交：**ADR-019**（`docs/adr/ADR-019-keyboard-vocabulary.md`，Accepted 2026-11-19）；`artemis/core/keyboard.py`（`KeyBinding`/`KeyboardVocabulary`/`resolve_press_key`/`FALLBACK_VOCABULARY`）、`PlatformExtension.keyboard` + `vocabulary_for()`、`drivers/macos/extension.py` 与 `drivers/ios/extension.py` 各一份词汇、`operator_shell_tool(keys=…)` 按 Profile 投影 enum、两条执行入口统一解析、macOS 提示词改说 `address_bar/new_tab/new_window`；`tests/unit/contracts/test_press_key_vocabulary.py`（34 条）+ `tests/unit/devices/test_platform_extension.py`（+3 条声明一致性）；两把小锁：core 关闭目录 `AppFamily`（`{"browsers"}` 构造即红）、`PlatformExtension` 断言 `keyboard.key` 声明 ⇔ 词汇非空；反向自证：把 `address_bar` 改名 → **7 条同时红**（词汇自洽/解析/schema/提示词/Operator 翻译）。**未提交**；ADR-020（`window.inspect` + App 配方 + `PromptSection.requires`）是 I2/I3/I4 的前置 |
+| I2 | Locate 提到前置校验之前（precheck 必须吃"即将 amove 的点"），`model_point` 写进 action metadata | ⏳ 待决策 |
+| I3 | Grounding 命中加"窗口归属门"：点击后 200 ms 内前台窗口变化或命中点落在非目标窗口包围盒内 → `unexpected_focus_change` 中止后续键入（分两期，先用像素/OCR 粗判） | ⏳ 待决策 |
+| I4 | `input_text` 前置断言（fail-closed）：最近一次点击成功 + locate 描述一致 + 观察帧有焦点光标，缺一即拒绝键入 | ⏳ 待决策 |
+| I5 | click outcome 同时给出派发点与模型点（`Tapped at [583,56]（你的点 [999,77] 已被 locator 改写）`），trace metadata 带 `locate_anything.model_point`（现全 trace 0 处） | ⏳ 待决策 |
+| I6 | 同错 2 次强制换路径（复现 §14 I5 / §15 I5，仍未落地）：按本轮轨迹会在 16:47:19 截断第二次键入，省约 90 s 与一次 shell 输入 | ⏳ 待决策 |
+| I7 | 台账门改为同一轮内"记账 + 重发"（或与动作合并为一次工具调用），阈值从"4 个动作轮"改为按耗时（45 s 未推进） | ⏳ 待决策 |
+| I8 | 连发预算跟随观察预算：burst 总时长 ≤ `max_observation_age_s` 的 1/2，超过即拆分并插一次观察；Pro 路径 stale 阈值接到机台预算（macOS 已有 `ARTEMIS_FLASH_MAX_OBSERVATION_AGE_S`，本轮仍是 30 s 默认） | ⏳ 待决策 |
+| I9 | 观测层旧账：① `trace_export` 复制 note 仍失败（本轮 3 个 note、`notes=0`，与 §14 I7 同一缺陷）；② IPC 预览端口连不上只记一次并降 debug，同时把"按键被拒 / 台账拦下"纳入 `degradations.failure_counts`（本轮 20 条 warning 里一条都没有） | ⏳ 待决策 |
+| I10 | "不可达判定"：登录墙/售完无价格且 0 航班条目、连续两次观察无变化即 `[!]` 并 `report_task_status(blocked)`，不再刷新 | ⏳ 待决策 |
+| K1–K4 | 沉淀候选（桌面共享键盘只有一个焦点 / 键盘词汇三处一致性 / 校验点必须等于派发点 / `tools/focus_probe.py`） | ⏳ 未沉淀 |
+
+**与既有台账的关系**：I6 与 §14 I5、§15 I5 是同一项（"同错 2 次换路径"），第三次提出，本轮证据是 macOS 桌面（3 次键入 URL + 2 次点 Dock），仍未落地；I9① 与 §14 I7 是同一缺陷（归档 note 复制失败），本轮再次复现，`notes=0`；I2 与 §14 I3（像素前置校验改用 ObservationPort、不可用即拒绝）同族但不同层——前者是"校验点选错对象"，后者是"校验数据源缺失"，保留为独立项；I8 是 §14 I8 在连发场景的另一半，二者共享 `observation_clock.warn_after_seconds()` 单一来源。

@@ -509,7 +509,17 @@ class DeviceActionService:
             return self._translate_swipe(args, state, index_elements=index_elements)
 
         if raw_name == "press_key":
-            return "press_key", {"key": args.get("key", "BACK")}, None, {}
+            # One translation point for both entry paths (ADR-019 §2.4): the agent
+            # speaks semantic names (``address_bar``), the wire speaks chords
+            # (``cmd+l``). An undeclared name fails here with the accepted list.
+            from artemis.core.keyboard import UnsupportedKey, resolve_press_key
+            from artemis.core.platform_extension import vocabulary_for
+
+            try:
+                key = resolve_press_key(args.get("key", "BACK"), vocabulary_for(self.ctx))
+            except UnsupportedKey as unsupported:
+                raise _ArgError(str(unsupported)) from unsupported
+            return "press_key", {"key": key}, None, {}
 
         if raw_name == "manage_app":
             return (

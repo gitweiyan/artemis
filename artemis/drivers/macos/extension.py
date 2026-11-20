@@ -14,6 +14,7 @@ from artemis.core.capabilities import (
     CapabilityId,
     CapabilityManifest,
 )
+from artemis.core.keyboard import AppFamily, KeyBinding, KeyboardVocabulary
 from artemis.core.platform_extension import (
     AppLifecycleResult,
     PlatformExtension,
@@ -25,6 +26,7 @@ from artemis.core.platform_extension import (
 
 __all__ = [
     "MACOS_EXTENSION_ID",
+    "MACOS_VOCABULARY",
     "MacosAppLifecycle",
     "MacosNavigation",
     "MacosPlatformExtension",
@@ -33,6 +35,37 @@ __all__ = [
 ]
 
 MACOS_EXTENSION_ID = "macos.keyboard_pointer"
+
+#: Every key this Profile can press (ADR-019). Scope is data: ``system`` bindings hold
+#: whatever is frontmost, ``app`` bindings only where the named app family is (``Cmd+L``
+#: is the browser's address bar, ``Cmd+L`` in Finder means "go to folder").
+MACOS_VOCABULARY = KeyboardVocabulary(
+    adapter_id=MACOS_EXTENSION_ID,
+    bindings=(
+        KeyBinding("enter"),
+        KeyBinding("escape"),
+        KeyBinding("tab"),
+        KeyBinding("shift_tab", chord="shift+tab"),
+        KeyBinding("space"),
+        KeyBinding("delete"),
+        KeyBinding("up"),
+        KeyBinding("down"),
+        KeyBinding("left"),
+        KeyBinding("right"),
+        KeyBinding("select_all", chord="cmd+a"),
+        KeyBinding("home"),  # the control layer's home chord is Cmd+H
+        KeyBinding("app_switch"),  # Cmd+Tab
+        KeyBinding("search"),  # Cmd+Space (Spotlight)
+        KeyBinding("close", destructive=True),  # Cmd+W
+        KeyBinding("back", route="navigation"),  # Cmd+[ through the navigation port
+        KeyBinding("previous_input_source", chord="ctrl+space"),
+        KeyBinding("next_input_source", chord="ctrl+opt+space"),
+        KeyBinding("address_bar", chord="cmd+l", scope="app", app_families=frozenset({AppFamily.BROWSER})),
+        KeyBinding("new_tab", chord="cmd+t", scope="app", app_families=frozenset({AppFamily.BROWSER})),
+        KeyBinding("new_window", chord="cmd+n", scope="app", app_families=frozenset({AppFamily.BROWSER})),
+        KeyBinding("refresh", chord="cmd+r", scope="app", app_families=frozenset({AppFamily.BROWSER})),
+    ),
+)
 
 _MACOS_PROMPT_SECTION = PromptSection(
     section_id="macos.keyboard",
@@ -45,12 +78,12 @@ Rules that save turns:
 
 1. Text goes to the *focused* field. Click the field first when it is not obviously
    focused; typing into the desktop does nothing.
-2. The browser address bar is `press_key(key="cmd+l")`; then `type` the URL (or use
-   `input_text` with the address bar already focused) and press Enter. `cmd+t` opens a
-   tab, `cmd+n` a window, `cmd+w` closes one. Do not hunt for the address bar with the
-   pointer unless `cmd+l` visibly fails.
+2. The browser address bar is `press_key(key="address_bar")`; then `type` the URL (or use
+   `input_text` with the address bar already focused) and press Enter. `new_tab` opens a
+   tab, `new_window` a window, `close` closes one. Do not hunt for the address bar with
+   the pointer unless `address_bar` visibly fails.
 3. If there is no browser window at all, launch it first: `manage_app(action="launch",
-   app_name="Chrome")` (Spotlight), or `press_key(key="cmd+n")` when it is already
+   app_name="Chrome")` (Spotlight), or `press_key(key="new_window")` when it is already
    frontmost. Clicking an address bar that does not exist changes nothing and counts as
    a failed action.
 4. Typing is ASCII (letters, digits, common punctuation). Chinese text cannot be typed
@@ -63,8 +96,9 @@ Rules that save turns:
    the name and opens the top hit (Spotlight). Verify the next screen.
 8. Permission sheets (location, local network) may appear over the page. `Escape` or
    the "don't allow" button dismisses them; the page content behind them is still real.
-9. Input sources: `press_key(key="ctrl+space")` selects the previous input source and
-   `ctrl+opt+space` the next one (the macOS defaults). Opening the input menu once shows
+9. Input sources: `press_key(key="previous_input_source")` selects the previous input
+   source and `next_input_source` the next one (the macOS defaults). Opening the input
+   menu once shows
    every installed source and a checkmark on the active one: read it, and if the state is
    already what the goal asks for, report the answer — do not press Escape and open the
    same menu again to re-confirm. A menu you opened yourself is a one-shot probe.
@@ -173,6 +207,7 @@ class MacosPlatformExtension(PlatformExtension):
                 guidance_id="macos.keyboard",
                 sections=(_MACOS_PROMPT_SECTION,),
             ),
+            keyboard=MACOS_VOCABULARY,
             metadata={
                 "role_title": "macOS Device Operator (HDMI capture + USB HID)",
                 "device_noun": "Mac",

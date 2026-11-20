@@ -193,25 +193,13 @@ def to_canonical_call(
             bare = bare.removeprefix("dpad_")
         # Names the canonical press_key tool understands across platforms. ``search``
         # opens Spotlight on iOS (Cmd+Space) and the search UI on Android; the arrows let
-        # a model pick a Spotlight result before pressing enter.
-        known = {
-            "home",
-            "back",
-            "enter",
-            "delete",
-            "tab",
-            "search",
-            "menu",
-            "app_switch",
-            "escape",
-            "esc",
-            "space",
-            "up",
-            "down",
-            "left",
-            "right",
-            "close",
-        }
+        # a model pick a Spotlight result before pressing enter. The union comes from
+        # ``artemis.core.keyboard.SEMANTIC_KEYS`` (ADR-019) so a newly declared
+        # platform key (``address_bar``, ``refresh``) is not mistaken for an opaque
+        # ``KEYCODE_*`` and handed to the wire verbatim.
+        from artemis.core.keyboard import SEMANTIC_KEYS
+
+        known = set(SEMANTIC_KEYS)
         return "press_key", {"key": bare if bare in known else keycode}
 
     if verb == "back":
