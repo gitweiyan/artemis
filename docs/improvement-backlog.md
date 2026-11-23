@@ -439,3 +439,20 @@ playbook 同步：§1 新增“换手机后整体偏移”症状行、§2 记阈
 | I11（复盘后追加） | **连发失效检测**：连发开始前记一次前台应用，之后每个成员派发前重读；变了即中止整串、其余标 `Skipped (burst aborted): <原因>`、report 带 `burst_aborted` | ✅ 已完成：cb99702（ADR-020）· `artemis/agents/validator/execution_loop.py` · `artemis/core/window.py` · `artemis/drivers/macos/window_inspect.py`；`tests/unit/agents/test_validator.py`(+2)、`tests/unit/core/test_window.py`(5)、`tests/unit/drivers/test_macos_window_inspect.py`(9)；反向自证：短路守卫 → 3 条红。**真机未验证**：尚无一次真机运行产出 `window.inspect` 观测 |
 
 **与既有台账的关系**：I6 与 §14 I5、§15 I5 是同一项（"同错 2 次换路径"），第三次提出，本轮证据是 macOS 桌面（3 次键入 URL + 2 次点 Dock），仍未落地；I9① 与 §14 I7 是同一缺陷（归档 note 复制失败），本轮再次复现，`notes=0`；I2 与 §14 I3（像素前置校验改用 ObservationPort、不可用即拒绝）同族但不同层——前者是"校验点选错对象"，后者是"校验数据源缺失"，保留为独立项；I8 是 §14 I8 在连发场景的另一半，二者共享 `observation_clock.warn_after_seconds()` 单一来源。
+
+## 17. 2026-11-20 复盘（携程杭州昆明首次通过）落地记录
+
+来源：`reports/复盘-20261120-携程杭州昆明首次通过.html`（20 条时间线 / 5 个问题 / 4 类根因 / 5 个改进项，决策列交付时全为「待决策」）。原始轨迹 `traces/ef9f7c9a-c13c-49a1-8f8d-ef9e5ac6003a_PASS_2026-11-20T17-44-30/`（14 步 / 270.4 s / `completed`，`goal_verified: true`，check_ledger 6/6）与 `traces/data_engine.db` session `ef9f7c9a-c13c-49a1-8f8d-ef9e5ac6003a`（785 条 trace，llm_call 46 次 / 200.2 s）。状态以本节为准。
+
+**一句话**：ADR-019 的语义键是这轮能过的关键——`press_key("address_bar")`（step 3）与 `new_tab`（step 5）第一次在真机上走通，模型不再需要"找地址栏"，直接绕开了 11-19 把 URL 打进终端的整条路径；新的主要缺陷反过来在另一侧：`address_bar` 已把焦点送到地址栏之后，模型又发 `focus_and_input_text` 去点它，点击因"没有可见变化"判 `no_effect`，`input_text` 连挂两次（约 60 s 代价），最后靠 new_tab 重开才绕过去。
+
+| 报告项 | 内容 | 状态 |
+|---|---|---|
+| I1 | `no_effect` 分级（第三次提出：§15 I3、§16 邻域）：聚焦点击返回 `no_effect` 但"前台应用未变 + 点仍在目标框 + 动作前已聚焦"→ 判成功并继续输入；落点 `artemis/mcp/actuators/adb.py::input_text` / `ensure_focus_at_coords`，测试加"已聚焦 + no_effect → 仍键入" | ⏳ 待决策 |
+| I2 | 守卫可观测：装配时打 `window.inspect: active/dormant(reason)`、写进 `run_capabilities.json`；拒绝时记 degradation（需先登记 §7.2 `foreground_changed`）；`burst_aborted` 要么被 operator 渲染，要么删除 | ⏳ 待决策 |
+| I3 | 提示词与默认路径对齐：macOS 段把"`address_bar` 之后直接 `input_text`（无 target）"写成默认，"再点一次地址栏"写成例外；`no_effect` 失败消息补一句"字段可能已聚焦，直接输入即可" | ⏳ 待决策 |
+| I4 | 预检 `pixel_target_disappeared` 时自动 re-locate 一次同一描述（记录两次点位），仍失败才判动作失败 | ⏳ 待决策 |
+| I5 | 承接 ADR-020 复核的三个守卫缺陷：① `input_text(target=None)` 绕过守卫 B；② 多显示器归一化（除 `screens[0]` + clamp）会出退化矩形；③ `uvc_crop` ≠ 全帧时动作层与 bounds 坐标系不一致。修法：① 用"观察时的前台应用"做基线，无基线 fail-closed；②③ 任一不满足"单显示器 + 整屏采集"即 `bounds=None` | ⏳ 待决策 |
+| K1–K3 | 沉淀候选（已聚焦控件上的点击必然 no_effect / 守卫必须能自证在线 / macOS 浏览器先走语义键） | ⏳ 未沉淀 |
+
+**与既有台账的关系**：本轮是 §16（11-19 取消）的对照组——同机台、同类任务、代码前进两个 ADR 后首次通过，因此 §16 的 I3/I4（焦点守卫）在本轮**仍无法判定是否生效**（0 次连发 + 无装配日志），这条观察并入 I2/I5，不重复立新项；I1 与 §15 I3、§16 邻域的 `no_effect` 分级是同一项，第三次提出；I2 与 §16 I9②（warning 信噪比）同源但更具体到守卫的 active/dormant 可见性。
