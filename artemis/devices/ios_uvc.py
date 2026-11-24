@@ -21,6 +21,7 @@ from artemis.devices.uvc_hid import (
     UvcHidRig,
     _GrabLatest,  # noqa: F401 - re-exported for existing imports of this module
     build_uvc_hid_session,
+    locate_url_from_env,
     tap_target,  # noqa: F401 - re-exported for existing imports of this module
 )
 from artemis.drivers.ios.extension import IOSTargetAdjuster, build_ios_extension
@@ -40,16 +41,17 @@ __all__ = [
     "tap_target",
 ]
 
-#: One URL serves both the pointer detector chain and the target locator.
-#: `off`/`none`/`0` disables the service everywhere.
+#: Legacy alias. ``ARTEMIS_LOCATE_URL`` is the neutral name and takes precedence, so
+#: swapping the grounding model is one variable on every platform -- before 2026-11-24
+#: the iOS profile read only this alias, and `ARTEMIS_LOCATE_URL=http://…:7862` silently
+#: kept traffic on LocateAnything at the default port.
 ENV_LOCATE_URL = "ARTEMIS_IOS_LOCATE_URL"
 
 
 def ios_locate_url(env: Mapping[str, str]) -> str:
-    """The LocateAnything URL for this run, or ``""`` when it is switched off."""
+    """The grounding-service URL for this run, or ``""`` when it is switched off."""
 
-    raw = str(env.get(ENV_LOCATE_URL, DEFAULT_LOCATE_URL)).strip()
-    return "" if raw.lower() in ("off", "none", "0") else raw
+    return locate_url_from_env(env)
 
 
 def _ios_pointer_detectors(frame_size: tuple[int, int], locate_url: str) -> Sequence[object]:

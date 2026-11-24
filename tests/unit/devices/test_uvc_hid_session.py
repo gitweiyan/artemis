@@ -89,7 +89,9 @@ def _neutral_session(monkeypatch, **kwargs):
 
 
 def _ios_session(monkeypatch, *, locate="off", **kwargs):
-    monkeypatch.setenv("ARTEMIS_IOS_LOCATE_URL", locate)
+    # The neutral name wins over the legacy alias (conftest pins it to "off" so no test
+    # reaches a real service by accident); a test that wants a locator opts in here.
+    monkeypatch.setenv("ARTEMIS_LOCATE_URL", locate)
     return build_ios_uvc_session(Capture(), Control(), frame_size=(10, 10), **kwargs)
 
 

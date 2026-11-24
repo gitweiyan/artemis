@@ -61,7 +61,7 @@ class OcrEngine:
 def test_ocr_engine_is_available_through_ios_session(monkeypatch):
     from artemis.perception.base import Target
 
-    monkeypatch.setenv("ARTEMIS_IOS_LOCATE_URL", "off")
+    monkeypatch.setenv("ARTEMIS_LOCATE_URL", "off")
     session = build_ios_uvc_session(Capture(), Control(), ocr_engine=OcrEngine())
     source = session.perception[0]
     frame = asyncio.run(session.snapshot())
@@ -160,7 +160,7 @@ def test_the_ios_session_trusts_only_the_blue_ring(monkeypatch):
     """The legacy red detector must not drive an iOS pointer (bench: red UI badges)."""
     from artemis.reflex.vision import BluePointerDetector
 
-    monkeypatch.setenv("ARTEMIS_IOS_LOCATE_URL", "off")
+    monkeypatch.setenv("ARTEMIS_LOCATE_URL", "off")
     session = build_ios_uvc_session(Capture(), Control())
     detector = session.control[0].controller.detector
 
@@ -174,7 +174,7 @@ def test_the_locate_anything_service_is_the_first_pointer_locator(monkeypatch):
     from artemis.perception.locate_anything import LocateAnythingDetector
     from artemis.reflex.vision import BluePointerDetector
 
-    monkeypatch.setenv("ARTEMIS_IOS_LOCATE_URL", "http://127.0.0.1:7861")
+    monkeypatch.setenv("ARTEMIS_LOCATE_URL", "http://127.0.0.1:7861")
     session = build_ios_uvc_session(Capture(), Control())
     detectors = session.control[0].controller.detector.detectors
 
@@ -189,7 +189,7 @@ def test_the_locate_service_is_the_first_target_locator(monkeypatch):
     from artemis.perception.base import Target
     from artemis.perception.locate_anything import LocateAnythingDetector
 
-    monkeypatch.setenv("ARTEMIS_IOS_LOCATE_URL", "http://127.0.0.1:7861")
+    monkeypatch.setenv("ARTEMIS_LOCATE_URL", "http://127.0.0.1:7861")
     monkeypatch.setattr(LocateAnythingDetector, "locate", lambda self, image, prompt: (0.5, 0.5))
     session = build_ios_uvc_session(Capture(), Control())
     source = session.perception[0]
@@ -204,7 +204,7 @@ def test_the_locate_service_is_the_first_target_locator(monkeypatch):
 
 def test_building_a_session_warms_the_locator_in_the_background(monkeypatch):
     """The model load must happen at run start, not inside the first click's budget."""
-    monkeypatch.setenv("ARTEMIS_IOS_LOCATE_URL", "http://127.0.0.1:7861")
+    monkeypatch.setenv("ARTEMIS_LOCATE_URL", "http://127.0.0.1:7861")
     warmed = []
     monkeypatch.setattr(
         "artemis.perception.locate_anything.warm_up_locate_anything",
@@ -219,7 +219,7 @@ def test_building_a_session_warms_the_locator_in_the_background(monkeypatch):
 def test_the_session_capability_view_includes_the_platform_extension(monkeypatch):
     from artemis.core.capabilities import CapabilityId
 
-    monkeypatch.setenv("ARTEMIS_IOS_LOCATE_URL", "off")
+    monkeypatch.setenv("ARTEMIS_LOCATE_URL", "off")
     session = build_ios_uvc_session(Capture(), Control())
 
     assert CapabilityId.APP_LAUNCH in session.capability_view

@@ -25,6 +25,7 @@ __all__ = [
     "LocateAnythingDetector",
     "DEFAULT_LOCATE_URL",
     "DEFAULT_LOCATE_PROMPT",
+    "probe_grounding",
     "warm_up_locate_anything",
 ]
 
@@ -46,6 +47,27 @@ def _probe_png() -> bytes:
     buffer = BytesIO()
     Image.new("RGB", (64, 64), (32, 32, 32)).save(buffer, "PNG")
     return buffer.getvalue()
+
+
+def probe_grounding(url: str, *, timeout_s: float = 0.4) -> dict:
+    """Ask the grounding service who it is; empty dict when it cannot say.
+
+    A short GET on ``/health``: GroundingPI answers ``{"model": ..., "device": ...}``,
+    the LocateAnything demo service has no such route. Either way the caller gets a
+    cheap identity string for the run log instead of assuming which model is wired.
+    """
+
+    import urllib.error
+
+    endpoint = str(url or "").strip().rstrip("/")
+    if not endpoint:
+        return {}
+    try:
+        with urllib.request.urlopen(f"{endpoint}/health", timeout=timeout_s) as response:
+            payload = json.loads(response.read() or b"{}")
+    except (urllib.error.URLError, OSError, ValueError, TimeoutError):
+        return {}
+    return payload if isinstance(payload, dict) else {}
 
 
 def warm_up_locate_anything(url: str, *, timeout_s: float = 60.0) -> threading.Thread | None:

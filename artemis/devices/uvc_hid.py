@@ -40,6 +40,9 @@ from artemis.perception.pointer_detection import (
     VariantTaggedDetector,
 )
 from artemis.perception.uvc import UvcSource
+from third_party.mobile_use.utils.logger import get_logger
+
+logger = get_logger(__name__)
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from artemis.core.identity import DeviceDescriptor
@@ -325,9 +328,26 @@ DESKTOP_POLICY = InteractionPolicy(
 
 
 def _locate_url_for(policy: InteractionPolicy, env: Mapping[str, str]) -> str:
+    """The grounding URL in force, logged once so a run never misreports its model.
+
+    2026-11-24: the iOS profile read only ``ARTEMIS_IOS_LOCATE_URL``, so a run that set
+    ``ARTEMIS_LOCATE_URL`` looked like a GroundingPI test while every call went to
+    LocateAnything on the default port. The endpoint and what answers on it are now part
+    of the run's own record.
+    """
+
     if policy.locate_url is None:
         return ""
-    return str(policy.locate_url(env) or "").strip()
+    url = str(policy.locate_url(env) or "").strip()
+    if url:
+        from artemis.perception.locate_anything import probe_grounding
+
+        info = probe_grounding(url)
+        identity = info.get("model") or info.get("name") or "health n/a"
+        logger.info(f"grounding endpoint: {url} ({identity}) [policy={policy.policy_id}]")
+    else:
+        logger.info(f"grounding endpoint: off [policy={policy.policy_id}]")
+    return url
 
 
 def control_places_absolutely(control) -> bool:
