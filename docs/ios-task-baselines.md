@@ -38,7 +38,8 @@ ARTEMIS_ESP32_PORT=<port> ARTEMIS_LOCATE_URL=http://127.0.0.1:7862 \
 |---|---|---|---|---|---|---|
 | **B1** | `回到主屏，向左滑动到第 2 页桌面，把该页所有可见 App 的名称列出并写入笔记 app_inventory_page2` | flash | `base-T0-inventory_FAIL_2026-11-24T13-13-00` | ❌ FAIL | 3 / 23.4 s | `NO-OP GUARD: 3 consecutive actions produced no visible change`；HOME 与 swipe 均未改变画面 |
 | **B2** | `打开微信，搜索并进入「猫眼电影」小程序，选一部正在热映的电影，记录 1 个今天可购的场次（影院名称 + 开场时间 + 票价）到笔记 movie_ticket，并在最终回答里报告这三个字段` | pro | `base-T2-wechat-movie_PASS_2026-11-24T13-14-00` | ✅ PASS | 16 / 411.3 s | verify 6/6；`failure_counts={action_failed:5}`、`capability_degraded=true`；答案：饥饿游戏：收获日出 / 0090影城萧山宝龙店 / 今天 14:10 / ¥27.9 起 |
-| **B3** | 电商 **App 内**比价（淘宝或京东 App，**不走网页**）：搜索同一型号，记录 3 个商品名 + 价格到笔记 | pro | 未跑 | ⏸ 阻塞 | — | 首页无淘宝、无京东购物 App（只有「京东读书专业版」）；第 2 页因 B1 失败未确认 |
+| **B3a** | `打开淘宝 App，搜索「AirPods Pro」，在搜索结果里记录 3 个不同的商品（商品名 + 价格，尽量带店铺名）到笔记 taobao_airpods_prices，并在最终回答里报告这 3 条` | pro | `base-B3a-taobao_PASS_2026-11-24T13-38-21` | ⚠️ 完成但 verify 未过 | 31 / 619.9 s | verify 4 项全 inconclusive（笔记里已有 4 个候选价，未按 3 条收口）；`action_failed=7`、`observation_stale=3`（49.8 s）、`capability_degraded=true`；笔记里记录了坐标异常：**归一化 y ≈ 渲染像素 y / 2.41** |
+| **B3b** | `打开京东 App，搜索「AirPods Pro」，只看搜索结果第一屏：把 3 个商品的名称与价格记录到笔记 jd_airpods_prices（不要进入商品详情页），并在最终回答里报告这 3 条` | pro | `base-B3b-jd_PASS_2026-11-24T13-48-56` | ✅ PASS | 15 / 333.1 s | verify 5/5；`action_failed=6`、`capability_degraded=true`；搜索框被重试 **7 次**（预检多次拒绝：红点落在搜索历史区） |
 | **B4** | `回到「设置」首页，打开「蓝牙」页面，报告蓝牙开关当前是打开还是关闭` | pro | `gpi-ios-bt_PASS_2026-11-24T12-53-46` | ✅ PASS | 7 / 76.0 s | 答案：蓝牙=打开；1 次 grounding（1.1 s） |
 
 ## 3. 对比口径（每轮都要抄这 6 个数）
@@ -49,6 +50,8 @@ ARTEMIS_ESP32_PORT=<port> ARTEMIS_LOCATE_URL=http://127.0.0.1:7862 \
 4. `degradations.failure_counts` 与 `capability_degraded` —— 质量（≥3 次动作失败即降级）
 5. **grounding 调用次数与延迟**：trace 里 `LocateAnything <url> '<描述>' -> [x,y] in N ms`
 6. `grounding endpoint` 行 —— 这次用的到底是哪个模型（GroundingPI / LocateAnything / off）
+
+**跨轮共同瓶颈（2026-11-24，三个 App 一致）**：把文字送进「App 顶部搜索框」这一步反复失败——微信 2 次、淘宝 5 次、京东 7 次，每次都是"点搜索框 → 预检拒绝（红点落在历史词/占位区）→ 换个坐标再说一遍"。这是当前 iOS 上最贵的单一环节（淘宝 620 s 里有约 200 s 花在这里）。候选修法：用键盘路径聚焦（`Tab`/`search` 语义键）而不是指针；或在 `input_text` 前用"框内已有光标"作为判据。
 
 经验值（2026-11-24，GroundingPI on MPS）：单次 grounding **0.9–1.4 s**；B2 的 16 步里 8 次 grounding，`action_failed` 5 次（同一目标重复点击 2 次那类），`capability_degraded=true` 但任务仍达成——说明**降级标记与任务成败是两件事**，对比时要分开看。
 
@@ -84,4 +87,6 @@ uv run artemis run --platform ios --profile pro --test-name base-B2-wechat-movie
 | 13:10 | B1 桌面盘点 | flash | ❌ 黑帧 | 同上 |
 | 13:13 | B1 桌面盘点 | flash | ❌ NO-OP GUARD | 3 步 23.4 s 停止 |
 | 13:14 | B2 微信电影票 | pro | ✅ PASS | 16 步 411.3 s，8 次 grounding（0.95–1.32 s） |
-| 13:21 | B3 京东网页比价 | pro | ⏹ 手动中止 | 改为"App 内比价"口径后暂停 |
+| 13:21 | B3 京东网页比价 | pro | ⏹ 手动中止 | 口径改为"App 内比价"后暂停 |
+| 13:38 | B3a 淘宝 App 比价 | pro | ⚠️ completed / verify 未过 | 31 步 620 s；`¥1481.84 / ¥1614.15 / ¥1493.58 / ¥1286.54` |
+| 13:48 | B3b 京东 App 比价 | pro | ✅ PASS | 15 步 333 s；`¥1245 / ¥1316.65 / ¥397(二手)` |
