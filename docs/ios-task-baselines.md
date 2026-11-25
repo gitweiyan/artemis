@@ -61,6 +61,7 @@ ARTEMIS_ESP32_PORT=<port> ARTEMIS_LOCATE_URL=http://127.0.0.1:7862 \
 |---|---|---|
 | 锁屏/黑帧 | `frame health='black'`，mean≈0 | 先点击唤醒；再跑 smoke |
 | 采集冻结 | 连续多帧 mean 相同 | `pkill -9 -f "USB Video"` 后重抓 |
+| **`capture_mode=stream` 给冻结帧** | `UvcStream` 连抓 N 秒只有 1 个唯一帧（2026-11-24 实测 386 帧/1 唯一、0.1 唯一帧/秒） | 用默认 `ARTEMIS_IOS_CAPTURE=frame`（单帧 ~0.8–1.2 s）；需要连续画面时先修采集层，见 ADR-021 §7.1 |
 | 首页横向翻页无效 | 首页 `swipe left` 后画面不变（B1 就是这条） | 换路径：走 Dock/搜索，或先修 iOS 的 `mswipe` 拖拽 |
 | 首次点击前指针未就绪 | `screen_changed` + `attempts=0` | 见 playbook §1；连接已前移到首次观测 |
 | IPC 预览端口未启动 | `Failed to connect to IPC server on port 64746` ×N | 无害，忽略（会占满 warnings） |
