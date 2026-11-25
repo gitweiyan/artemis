@@ -88,6 +88,14 @@ def detect_sequence(frames: list[Path], box: tuple[int, int, int, int]) -> dict:
         presence.append(bool(runs))
         widths.extend(end - start + 1 for start, end, _ in runs)
     transitions = sum(1 for a, b in zip(presence, presence[1:]) if a != b)
+    # Presence alone is not a caret: the home screen's Dock edge reports a thin tall line
+    # in every frame (24/24 present, 0 transitions, measured 2026-11-24). A caret *blinks*.
+    if transitions >= 2:
+        verdict = "caret"
+    elif presence and all(presence):
+        verdict = "static_line"
+    else:
+        verdict = "none"
     return {
         "frames": len(presence),
         "present_frames": sum(presence),
@@ -95,6 +103,7 @@ def detect_sequence(frames: list[Path], box: tuple[int, int, int, int]) -> dict:
         "transitions": transitions,
         "cycles": transitions // 2,
         "caret_widths": sorted(set(widths)),
+        "verdict": verdict,
         "presence": ["1" if item else "0" for item in presence],
     }
 
