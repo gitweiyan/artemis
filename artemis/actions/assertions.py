@@ -57,7 +57,7 @@ __all__ = [
 #: Normalized 0..1000 rectangle: (left, top, right, bottom).
 Box = tuple[int, int, int, int]
 
-KINDS = ("region_changed", "text_appeared", "overlay_absent", "foreground_is")
+KINDS = ("region_changed", "text_appeared", "overlay_absent", "foreground_is", "caret_visible")
 
 #: A pixel differs when its grey level moves by more than this (JPEG noise floor).
 DIFF_THRESHOLD = 15
@@ -73,6 +73,9 @@ WEAK_CHANGE_FLOOR = 0.002
 DEFAULT_OVERLAY_SHARE = 0.35
 #: Colours within this many grey levels count as the same flat colour.
 DEFAULT_FLAT_TOLERANCE = 6
+#: A caret column must stand this far from the field's mean grey level (measured 2026-11-24:
+#: the assistive/typing caret reads 40+ levels away on every UI this rig has seen).
+DEFAULT_CARET_CONTRAST = 25
 
 
 @dataclass(frozen=True)
@@ -99,7 +102,7 @@ class Assertion:
             if right <= left or bottom <= top:
                 raise ValueError(f"box must have positive area, got {self.box!r}")
             object.__setattr__(self, "box", (left, top, right, bottom))
-        if kind in ("region_changed", "text_appeared", "overlay_absent") and self.box is None:
+        if kind in ("region_changed", "text_appeared", "overlay_absent", "caret_visible") and self.box is None:
             raise ValueError(f"{kind} needs a box")
 
 
@@ -114,6 +117,12 @@ class AssertionResult:
     @property
     def failed(self) -> bool:
         return self.ok is False
+
+
+def _squash(value: str) -> str:
+    """Lower-case and drop whitespace, so OCR's spacing cannot decide the verdict."""
+
+    return "".join(str(value or "").split()).lower()
 
 
 def _crop(frame: bytes, box: Box) -> Image.Image | None:
@@ -191,8 +200,11 @@ def _text_appeared(
     buffer = BytesIO()
     crop.save(buffer, "PNG")
     text = str(ocr(buffer.getvalue()) or "")
-    wanted = str(assertion.text or "").strip().lower()
-    found = bool(wanted) and wanted in text.lower()
+    wanted = _squash(assertion.text)
+    # OCR splits and drops spaces freely ("AirPodsProx" for "AirPods Pro"): compare on a
+    # space-free, lower-cased form or every multi-word payload reads as "did not land"
+    # (measured 2026-11-25 on the JD field).
+    found = bool(wanted) and wanted in _squash(text)
     return AssertionResult(
         assertion.kind,
         found,
@@ -220,6 +232,61 @@ def _overlay_absent(assertion: Assertion, before: bytes | None, after: bytes | N
         not covered,
         {"flat_before": round(flat_before, 3), "flat_after": round(flat_after, 3)},
     )
+
+
+def _caret_visible(assertion: Assertion, before: bytes | None) -> AssertionResult:
+    """A thin, tall, polarity-neutral line inside the field means "this takes text".
+
+    One frame is enough: the caret blinks, so a single sample can miss the *dark* phase,
+    but "I can see a caret" is already a positive answer — using two frames only turns a
+    cheap read into a 100 ms wait. The mirror case (nothing visible) is answered
+    ``None`` rather than ``False``, because an off-phase blink is not "not focused".
+    """
+
+    if before is None:
+        return AssertionResult(assertion.kind, None, {"reason": "no frame"})
+    crop = _crop(before, assertion.box)
+    if crop is None:
+        return AssertionResult(assertion.kind, None, {"reason": "box outside the frame"})
+    pixels = crop.load()
+    width, height = crop.size
+    if width < 3 or height < 8:
+        return AssertionResult(assertion.kind, None, {"reason": "box too small"})
+    columns = []
+    for x in range(width):
+        total = 0
+        for y in range(height):
+            total += pixels[x, y]
+        columns.append(total / height)
+    baseline = sum(columns) / width
+    best = None
+    x = 0
+    while x < width:
+        if abs(columns[x] - baseline) < DEFAULT_CARET_CONTRAST:
+            x += 1
+            continue
+        start, brighter = x, columns[x] > baseline
+        while (
+            x < width
+            and abs(columns[x] - baseline) >= DEFAULT_CARET_CONTRAST
+            and (columns[x] > baseline) == brighter
+        ):
+            x += 1
+        end = x - 1
+        if end - start + 1 > 4:
+            continue
+        tall = 0
+        for y in range(height):
+            for cx in range(start, end + 1):
+                if abs(pixels[cx, y] - baseline) >= DEFAULT_CARET_CONTRAST:
+                    tall += 1
+                    break
+        if tall / height >= 0.55:
+            contrast = abs(columns[start] - baseline)
+            best = (end - start + 1, round(contrast, 1)) if best is None else max(best, (end - start + 1, round(contrast, 1)))
+    if best is None:
+        return AssertionResult(assertion.kind, None, {"caret_width_px": 0, "reason": "no line (caret may be in its dark phase)"})
+    return AssertionResult(assertion.kind, True, {"caret_width_px": best[0], "contrast": best[1]})
 
 
 def _foreground_is(assertion: Assertion, foreground: Any) -> AssertionResult:
@@ -254,6 +321,8 @@ def evaluate(
         return _text_appeared(assertion, after, ocr)
     if assertion.kind == "overlay_absent":
         return _overlay_absent(assertion, before, after)
+    if assertion.kind == "caret_visible":
+        return _caret_visible(assertion, before)
     return _foreground_is(assertion, foreground)
 
 
@@ -286,9 +355,12 @@ ASSERTION_RULES: dict[str, AssertionRule] = {
     "tap": AssertionRule("tap", ("region_changed",), ("target",)),
     "long_press": AssertionRule("long_press", ("region_changed",), ("target",)),
     "long_press_on": AssertionRule("long_press_on", ("region_changed",), ("target",)),
-    "input_text": AssertionRule("input_text", ("text_appeared",), ("target", "text")),
+    # Typing owes two claims: the field took focus (a caret is visible) and the payload
+    # arrived. The caret half is a *single frame* read (2026-11-24: one frame is enough —
+    # seeing a caret is already a positive answer).
+    "input_text": AssertionRule("input_text", ("caret_visible", "text_appeared"), ("target", "text")),
     "focus_and_input_text": AssertionRule(
-        "focus_and_input_text", ("text_appeared",), ("target", "text")
+        "focus_and_input_text", ("caret_visible", "text_appeared"), ("target", "text")
     ),
     "focus_and_clear_text": AssertionRule("focus_and_clear_text", ("region_changed",), ("target",)),
     "manage_app": AssertionRule("manage_app", ("region_changed",), ("window_box",)),
@@ -329,17 +401,19 @@ def infer_assertions(action_item: dict[str, Any]) -> list[Assertion]:
         box = _point_box(target)
         if box is None:
             return []
+    # Typed text and the caret both live anywhere along the field's row, and the model's
+    # point is not the field's rectangle: read a full-width band at the target's height
+    # (2026-11-24: a 160 px square missed the text on both JD and WeChat).
+    y = int((target or [500, 500])[1]) if len(target or []) >= 2 else 500
+    band: Box = (0, max(0, y - 60), 1000, min(1000, y + 60))
     assertions: list[Assertion] = []
     for kind in rule.post:
         if kind == "text_appeared":
             if not text:
                 continue
-            # Typed text appears anywhere along the field's row, and the model's point is
-            # not the field's rectangle: read a full-width band at the target's height
-            # (2026-11-24: a 160 px square missed the text on both JD and WeChat).
-            y = int((target or [500, 500])[1])
-            band = (0, max(0, y - 60), 1000, min(1000, y + 60))
             assertions.append(Assertion(kind, box=band, text=text.split("\n")[0][:40]))
+        elif kind == "caret_visible":
+            assertions.append(Assertion(kind, box=band))
         else:
             assertions.append(Assertion(kind, box=box))
     return assertions

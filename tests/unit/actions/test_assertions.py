@@ -146,8 +146,8 @@ def test_input_text_owes_the_payload_appearing_in_the_field():
         {"action": "input_text", "normalized_coordinates": [438, 105], "text": "AirPods Pro\nignored"}
     )
 
-    assert [a.kind for a in assertions] == ["text_appeared"]
-    assert assertions[0].text == "AirPods Pro"
+    assert [a.kind for a in assertions] == ["caret_visible", "text_appeared"]
+    assert assertions[1].text == "AirPods Pro"
 
 
 def test_a_wait_owes_nothing():
@@ -189,4 +189,51 @@ def test_a_text_assertion_reads_a_band_not_a_square_around_the_point():
         {"action": "input_text", "normalized_coordinates": [438, 105], "text": "AirPods"}
     )
 
-    assert assertions[0].box == (0, 45, 1000, 165)
+    assert all(item.box == (0, 45, 1000, 165) for item in assertions)
+
+
+def test_a_visible_caret_is_enough_on_a_single_frame():
+    """2026-11-24: the operator's rule — a caret in the field *is* "typeable".
+
+    One frame is the whole cost; requiring two frames to see a blink turns a cheap read
+    into a 100 ms wait for information we already have.
+    """
+
+    frame = _png(size=(400, 100), draw=lambda d: d.rectangle((90, 20, 91, 80), fill=(20, 20, 20)))
+
+    result = evaluate(Assertion("caret_visible", box=(0, 0, 500, 500)), before=frame)
+
+    assert result.ok is True
+    assert 1 <= result.evidence["caret_width_px"] <= 4
+
+
+def test_an_empty_field_is_unknown_not_unfocused():
+    """A caret blinks; a frame taken in its dark phase must not read as "not focused"."""
+
+    result = evaluate(Assertion("caret_visible", box=(0, 0, 500, 500)), before=_png(size=(400, 100)))
+
+    assert result.ok is None
+    assert "dark phase" in result.evidence["reason"]
+
+
+def test_a_wide_bar_is_not_a_caret():
+    frame = _png(size=(400, 100), draw=lambda d: d.rectangle((80, 20, 120, 80), fill=(20, 20, 20)))
+
+    result = evaluate(Assertion("caret_visible", box=(0, 0, 500, 500)), before=frame)
+
+    assert result.ok is None
+
+
+def test_ocr_spacing_does_not_decide_the_verdict():
+    """2026-11-25, JD field: OCR returned '< AirPodsProx 全部 …' for 'AirPods Pro'."""
+
+    after = _png()
+    ocr_text = "< AirPodsProx 全部 ◎ 新城香悦奥.~ 秒送 综合推荐~ 销量 80 筛选了"
+
+    result = evaluate(
+        Assertion("text_appeared", box=BOX, text="AirPods Pro"),
+        after=after,
+        ocr=lambda image: ocr_text,
+    )
+
+    assert result.ok is True

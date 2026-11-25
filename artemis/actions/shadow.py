@@ -85,8 +85,8 @@ def _decode(frame_b64: str | None) -> bytes | None:
 def verdicts(
     action_item: dict[str, Any],
     *,
-    before_b64: str | None,
-    after_b64: str | None,
+    before: bytes | None,
+    after: bytes | None,
     env: dict[str, str] | None = None,
 ) -> list[dict[str, Any]] | None:
     """Shadow verdicts for one action, or ``None`` when the switch is off."""
@@ -96,7 +96,6 @@ def verdicts(
     assertions: list[Assertion] = infer_assertions(action_item)
     if not assertions:
         return []
-    before, after = _decode(before_b64), _decode(after_b64)
     reader = _ocr() if any(item.kind == "text_appeared" for item in assertions) else None
     out: list[dict[str, Any]] = []
     for assertion in assertions:

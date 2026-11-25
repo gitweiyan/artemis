@@ -38,6 +38,7 @@ are dispatched through the node so existing test patches keep working.
 
 import asyncio
 import base64
+from pathlib import Path
 from dataclasses import dataclass
 import time
 from typing import Any
@@ -84,6 +85,10 @@ class _ActionOutcome:
     post_screenshot_b64: str | None = None
     #: The frame the action was planned from, kept only for shadow assertions (ADR-021 A5).
     pre_screenshot_b64: str | None = None
+    #: The executor's own post frame, read from disk for the shadow layer. Deliberately a
+    #: separate field: writing ``post_screenshot_b64`` would make the loop archive it and
+    #: change the run (ADR-021 A5 is inert).
+    shadow_after_b64: str | None = None
 
 
 async def _run_precondition_gate(
@@ -261,6 +266,25 @@ async def _verify_after(
         outcome.error_category = incident_category(decision.incident)
 
 
+def _shadow_frame(state: Any) -> str | None:
+    """The post frame the executor already wrote (``state.latest_screenshot``)."""
+
+    try:
+        from artemis.actions.shadow import enabled as shadow_enabled
+
+        if not shadow_enabled():
+            return None
+    except Exception:  # noqa: BLE001 - a missing switch helper means "off"
+        return None
+    path = getattr(state, "latest_screenshot", None)
+    if not path:
+        return None
+    try:
+        return base64.b64encode(Path(path).read_bytes()).decode()
+    except (OSError, ValueError, TypeError):
+        return None
+
+
 async def _process_action(
     node,
     state: State,
@@ -317,6 +341,9 @@ async def _process_action(
             outcome.error_category = incident_category(action_item["incident"])
         if outcome.success:
             await _verify_after(node, session, outcome, pre_screenshot_b64, action_item)
+
+    if outcome.shadow_after_b64 is None:
+        outcome.shadow_after_b64 = _shadow_frame(state)
 
     if not outcome.success:
         degradations.record(
@@ -489,6 +516,26 @@ def _record_action_telemetry(
         return
 
 
+def _frame_bytes(frame_b64: str | None) -> bytes | None:
+    if not frame_b64:
+        return None
+    try:
+        return base64.b64decode(frame_b64)
+    except (ValueError, TypeError):
+        return None
+
+
+def _stored_frame(ctx, image_name: str | None) -> bytes | None:
+    """The action's own post screenshot, read from the archive instead of re-captured."""
+
+    if not image_name or not getattr(ctx, "data_engine", None):
+        return None
+    try:
+        return ctx.data_engine.get_image_path(image_name).read_bytes()
+    except (OSError, AttributeError):
+        return None
+
+
 def _record_action_end(
     ctx,
     step_id,
@@ -526,8 +573,10 @@ def _record_action_end(
         # never touch ``success`` — phase B is what earns the right to act on them.
         shadow = shadow_verdicts(
             outcome.action_item,
-            before_b64=outcome.pre_screenshot_b64,
-            after_b64=outcome.post_screenshot_b64,
+            before=_frame_bytes(outcome.pre_screenshot_b64),
+            after=_frame_bytes(outcome.shadow_after_b64)
+            or _frame_bytes(outcome.post_screenshot_b64)
+            or _stored_frame(ctx, post_image_name),
         )
         if shadow is not None:
             payload["assertions_shadow"] = shadow
