@@ -1,0 +1,168 @@
+# Copyright 2026 Google LLC
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+"""Shadow assertions (ADR-021 phase A): three-valued verdicts, no behaviour change."""
+
+from __future__ import annotations
+
+import io
+
+import pytest
+
+from artemis.actions.assertions import (
+    Assertion,
+    evaluate,
+    infer_assertions,
+)
+
+
+def _png(size=(200, 100), colour=200, draw=None):
+    from PIL import Image, ImageDraw
+
+    image = Image.new("RGB", size, (colour, colour, colour))
+    if draw is not None:
+        draw(ImageDraw.Draw(image))
+    buffer = io.BytesIO()
+    image.save(buffer, "PNG")
+    return buffer.getvalue()
+
+
+BOX = (0, 0, 500, 500)
+
+
+def test_region_changed_passes_when_the_box_changes():
+    before = _png()
+    after = _png(draw=lambda d: d.rectangle((10, 10, 90, 90), fill=(20, 20, 20)))
+
+    result = evaluate(Assertion("region_changed", box=BOX), before=before, after=after)
+
+    assert result.ok is True
+    assert result.evidence["changed_share"] > 0.01
+
+
+def test_region_changed_fails_when_the_box_is_unchanged():
+    before = _png()
+
+    result = evaluate(Assertion("region_changed", box=BOX), before=before, after=before)
+
+    assert result.ok is False
+    assert result.failed
+
+
+def test_region_changed_answers_unknown_without_frames():
+    result = evaluate(Assertion("region_changed", box=BOX), before=None, after=None)
+
+    assert result.ok is None, "missing data must never be read as failure"
+
+
+def test_text_appeared_reads_the_box_and_matches_the_payload():
+    after = _png()
+
+    result = evaluate(
+        Assertion("text_appeared", box=BOX, text="AirPods Pro"),
+        after=after,
+        ocr=lambda image: "搜索框 airpods pro 已输入",
+    )
+
+    assert result.ok is True
+
+
+def test_text_appeared_fails_when_the_field_still_shows_the_placeholder():
+    after = _png()
+
+    result = evaluate(
+        Assertion("text_appeared", box=BOX, text="AirPods Pro"),
+        after=after,
+        ocr=lambda image: "搜索或输入网站名称",
+    )
+
+    assert result.ok is False
+
+
+def test_text_appeared_answers_unknown_without_ocr():
+    result = evaluate(Assertion("text_appeared", box=BOX, text="x"), after=_png())
+
+    assert result.ok is None
+    assert result.evidence["reason"] == "no OCR available"
+
+
+def test_overlay_absent_fails_when_a_flat_sheet_covers_the_box():
+    def content(draw):  # a text-heavy field, not a flat sheet
+        for index in range(6):
+            draw.rectangle((8, 6 + index * 15, 190 - index * 20, 12 + index * 15), fill=(40, 40, 40))
+
+    before = _png(draw=content)
+    after = _png(colour=250)
+
+    result = evaluate(Assertion("overlay_absent", box=BOX), before=before, after=after)
+
+    assert result.ok is False
+    assert result.evidence["flat_after"] >= 0.35
+
+
+def test_overlay_absent_passes_when_only_content_changed():
+    before = _png(colour=250)
+    after = _png(colour=250, draw=lambda d: d.rectangle((40, 20, 160, 60), fill=(30, 30, 30)))
+
+    result = evaluate(Assertion("overlay_absent", box=BOX), before=before, after=after)
+
+    assert result.ok is True
+
+
+def test_foreground_is_answers_unknown_without_a_port():
+    result = evaluate(Assertion("foreground_is", app_family="browser"), foreground=None)
+
+    assert result.ok is None
+
+
+def test_foreground_is_compares_the_family():
+    class App:
+        family = "browser"
+
+    assert evaluate(Assertion("foreground_is", app_family="browser"), foreground=App()).ok is True
+    assert evaluate(Assertion("foreground_is", app_family="terminal"), foreground=App()).ok is False
+
+
+def test_a_click_owes_a_region_change_around_its_target():
+    assertions = infer_assertions({"action": "click", "normalized_coordinates": [500, 500]})
+
+    assert [a.kind for a in assertions] == ["region_changed"]
+    assert assertions[0].box == (420, 420, 580, 580)
+
+
+def test_input_text_owes_the_payload_appearing_in_the_field():
+    assertions = infer_assertions(
+        {"action": "input_text", "normalized_coordinates": [438, 105], "text": "AirPods Pro\nignored"}
+    )
+
+    assert [a.kind for a in assertions] == ["text_appeared"]
+    assert assertions[0].text == "AirPods Pro"
+
+
+def test_a_wait_owes_nothing():
+    assert infer_assertions({"action": "wait_for_delay"}) == []
+
+
+def test_an_action_without_a_target_owes_nothing():
+    assert infer_assertions({"action": "click"}) == []
+
+
+def test_an_unknown_kind_is_a_programming_error():
+    with pytest.raises(ValueError, match="unknown assertion kind"):
+        Assertion("looks_nice", box=BOX)
+
+
+def test_a_box_is_required_for_geometry_assertions():
+    with pytest.raises(ValueError, match="needs a box"):
+        Assertion("region_changed")
