@@ -166,3 +166,27 @@ def test_an_unknown_kind_is_a_programming_error():
 def test_a_box_is_required_for_geometry_assertions():
     with pytest.raises(ValueError, match="needs a box"):
         Assertion("region_changed")
+
+
+def test_a_caret_sized_change_is_unknown_not_a_failure():
+    """Measured 2026-11-24: a caret appearing moves ~0.2% of the box.
+
+    Calling that a failure is what would have escalated a perfectly good click; calling
+    it a success is what would hide a dead one. It is neither.
+    """
+
+    before = _png(size=(400, 100))
+    after = _png(size=(400, 100), draw=lambda d: d.rectangle((100, 10, 101, 40), fill=(20, 20, 20)))
+
+    result = evaluate(Assertion("region_changed", box=BOX), before=before, after=after)
+
+    assert result.ok is None
+    assert result.evidence["weak_change"] is True
+
+
+def test_a_text_assertion_reads_a_band_not_a_square_around_the_point():
+    assertions = infer_assertions(
+        {"action": "input_text", "normalized_coordinates": [438, 105], "text": "AirPods"}
+    )
+
+    assert assertions[0].box == (0, 45, 1000, 165)

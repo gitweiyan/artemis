@@ -160,9 +160,14 @@ def replay(session: str, *, db: Path, run_dir: Path) -> dict:
             before = str(images / Path(before_step["pre_image"]).name)
         after = None
         if action.get("post_image_name"):
-            candidate = str(images / f"{action['post_image_name']}.jpg")
-            if Path(candidate).is_file():
-                after = candidate
+            # Post screenshots live in the shared image store as well as the run dir:
+            # the archive copies the step frames, not every action's post image.
+            name = f"{action['post_image_name']}.jpg"
+            for root in (images, ROOT / "traces" / "images"):
+                candidate = root / name
+                if candidate.is_file():
+                    after = str(candidate)
+                    break
         if after is None or not Path(after).is_file():
             later = [s for s in steps if float(s.get("timestamp") or 0) > action["timestamp"]]
             if later and later[0].get("pre_image"):

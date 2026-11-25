@@ -62,7 +62,13 @@ KINDS = ("region_changed", "text_appeared", "overlay_absent", "foreground_is")
 #: A pixel differs when its grey level moves by more than this (JPEG noise floor).
 DIFF_THRESHOLD = 15
 #: Default share of pixels that must change for ``region_changed`` to pass.
-DEFAULT_MIN_CHANGED = 0.01
+#: Measured 2026-11-24 over two real runs: genuine screen reactions were 0.29–0.99,
+#: while a caret appearing and a swipe that did not scroll were 0.0022 and 0.0224. 0.02
+#: therefore sits below every real change and above the caret-only ones.
+DEFAULT_MIN_CHANGED = 0.02
+#: A change this small cannot be called either way. Escalating on it would flag a caret;
+#: passing it would hide a dead click. The verdict is ``None`` (unknown), not a failure.
+WEAK_CHANGE_FLOOR = 0.002
 #: An overlay is "a big flat block that was not there before" (share of the box).
 DEFAULT_OVERLAY_SHARE = 0.35
 #: Colours within this many grey levels count as the same flat colour.
@@ -152,10 +158,21 @@ def _region_changed(assertion: Assertion, before: bytes | None, after: bytes | N
     if a is None or b is None:
         return AssertionResult(assertion.kind, None, {"reason": "box outside the frame"})
     share = _changed_share(a, b)
+    if share >= assertion.min_changed:
+        verdict: bool | None = True
+    elif share >= WEAK_CHANGE_FLOOR:
+        # A caret, a focus ring, a one-pixel scroll: real but not a conclusion.
+        verdict = None
+    else:
+        verdict = False
     return AssertionResult(
         assertion.kind,
-        share >= assertion.min_changed,
-        {"changed_share": round(share, 4), "min_changed": assertion.min_changed},
+        verdict,
+        {
+            "changed_share": round(share, 4),
+            "min_changed": assertion.min_changed,
+            "weak_change": verdict is None,
+        },
     )
 
 
@@ -317,7 +334,12 @@ def infer_assertions(action_item: dict[str, Any]) -> list[Assertion]:
         if kind == "text_appeared":
             if not text:
                 continue
-            assertions.append(Assertion(kind, box=box, text=text.split("\n")[0][:40]))
+            # Typed text appears anywhere along the field's row, and the model's point is
+            # not the field's rectangle: read a full-width band at the target's height
+            # (2026-11-24: a 160 px square missed the text on both JD and WeChat).
+            y = int((target or [500, 500])[1])
+            band = (0, max(0, y - 60), 1000, min(1000, y + 60))
+            assertions.append(Assertion(kind, box=band, text=text.split("\n")[0][:40]))
         else:
             assertions.append(Assertion(kind, box=box))
     return assertions
