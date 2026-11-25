@@ -5,6 +5,8 @@
 >
 > 这是唯一事实源。其他位置（`superpowers/.../knowledge/ios-hid-pointer.md`、
 > `skills/ios-taobao/README.md`）只保留指针与业务专属规则，不再复述本文件内容。
+>
+> 可复现的失败案例（症状 → 证据 → 根因 → 状态）见 [`ios-failure-cases.md`](ios-failure-cases.md)；任务基线见 [`ios-task-baselines.md`](ios-task-baselines.md)。
 
 ## 0. 30 秒门禁（必须按顺序，禁止跳步）
 
