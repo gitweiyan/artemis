@@ -11,6 +11,7 @@ import os
 import select
 import subprocess
 import time
+import weakref
 
 from artemis.core.reflex_contract import Capture, CaptureError, Frame
 from third_party.mobile_use.utils.logger import get_logger
@@ -130,6 +131,17 @@ class UvcCapture(Capture):
         return None
 
 
+def _reap_process(process) -> None:
+    """Best-effort kill of an ffmpeg child when its stream object is dropped."""
+
+    try:
+        if process.poll() is None:
+            process.kill()
+            process.wait(timeout=2.0)
+    except (OSError, subprocess.SubprocessError, AttributeError):
+        pass
+
+
 class UvcStream(Capture):
     """Persistent UVC frames from one ffmpeg process (I9/P1).
 
@@ -156,6 +168,7 @@ class UvcStream(Capture):
         process_factory=None,
         pixel_format: str | None = "nv12",
         drain_budget_s: float = 0.05,
+        fps_mode: str | None = "passthrough",
     ):
         self.device = device
         self.size = (int(size[0]), int(size[1]))
@@ -169,8 +182,12 @@ class UvcStream(Capture):
         #: this bounds the freshness/discard work and guarantees a return.
         self.drain_budget_s = max(0.0, float(drain_budget_s))
         self._process_factory = process_factory
+        #: ``passthrough`` stops ffmpeg from padding the stream with duplicated frames;
+        #: see ``_command``. ``None`` restores the historical behaviour.
+        self.fps_mode = str(fps_mode) if fps_mode else None
         self._process = None
         self._buffer = b""
+        self._finalizer = None
         if self.crop:
             left, top, right, bottom = self.crop
             self.frame_size = (right - left, bottom - top)
@@ -197,6 +214,14 @@ class UvcStream(Capture):
         if self.crop:
             left, top, right, bottom = self.crop
             cmd += ["-vf", f"crop={right - left}:{bottom - top}:{left}:{top}"]
+        if self.fps_mode:
+            # 2026-11-24: without ``passthrough`` ffmpeg fills the requested frame rate
+            # by repeating the last frame, so a persistent stream looked frozen (3778
+            # MJPEG frames, 1 unique) while one-shot grabs of the same screen saw the
+            # pointer move. With ``passthrough`` the same card delivered 74 frames, 74
+            # unique, in 8 s — the device itself runs ~9 fps and every frame is real.
+            # Duplicates are not "no change"; they hide it.
+            cmd += ["-fps_mode", str(self.fps_mode)]
         cmd += [
             "-f",
             "image2pipe",
@@ -221,6 +246,10 @@ class UvcStream(Capture):
                 stderr=subprocess.DEVNULL,
                 bufsize=0,
             )
+        # A dropped stream must not keep the capture device: on 2026-11-24 four leaked
+        # ffmpeg children (one per ad-hoc probe) each burned ~460% CPU holding "USB
+        # Video", and every later stream read a frozen frame until they were killed.
+        self._finalizer = weakref.finalize(self, _reap_process, self._process)
 
     def _read_chunk(self) -> bytes | None:
         stdout = self._process.stdout
@@ -360,6 +389,9 @@ class UvcStream(Capture):
         process = self._process
         self._process = None
         self._buffer = b""
+        if self._finalizer is not None:
+            self._finalizer.detach()
+            self._finalizer = None
         if process is None:
             return
         try:
