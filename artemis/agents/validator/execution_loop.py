@@ -53,6 +53,7 @@ from artemis.agents.validator.incidents import (
     open_incident,
 )
 from artemis.data_engine.ids import ActionEvidence, ArtifactRef, DataIds
+from artemis.actions.shadow import verdicts as shadow_verdicts
 from artemis.core.platform_extension import foreground_app
 from artemis.data_engine.trace import CURRENT_TRACE_ID
 from artemis.graph.state import State
@@ -81,6 +82,8 @@ class _ActionOutcome:
     error_category: ValidationErrorCategory = ValidationErrorCategory.GENERAL
     intercepted: bool = False
     post_screenshot_b64: str | None = None
+    #: The frame the action was planned from, kept only for shadow assertions (ADR-021 A5).
+    pre_screenshot_b64: str | None = None
 
 
 async def _run_precondition_gate(
@@ -273,7 +276,7 @@ async def _process_action(
     # How stale is the screen this action was planned from? Recorded before the
     # safety net so a target that vanished during the window still leaves data (I5).
     observation_clock.note_dispatch_skew(getattr(node, "ctx", None))
-    outcome = _ActionOutcome(action_item=action_item)
+    outcome = _ActionOutcome(action_item=action_item, pre_screenshot_b64=pre_screenshot_b64)
     attempts_log = []
 
     validation_passed = True
@@ -501,27 +504,37 @@ def _record_action_end(
     duration = time.time() - start_time
     if ctx.data_engine and step_id:
         relative_time = ctx.data_engine.get_relative_time(time.time())
+        payload = {
+            "action": outcome.action_item,
+            "success": outcome.success,
+            "error_msg": outcome.error_msg,
+            "post_screenshot": post_image_name,
+            "timestamp": time.time(),
+            "relative_time": relative_time,
+            "burst": burst,
+            "action_evidence": _action_evidence(
+                ctx,
+                step_id,
+                action_name,
+                outcome,
+                post_image_name,
+                action_trace_id,
+                duration,
+            ),
+        }
+        # ADR-021 A5: what the step promised, recorded next to what happened. Verdicts
+        # never touch ``success`` — phase B is what earns the right to act on them.
+        shadow = shadow_verdicts(
+            outcome.action_item,
+            before_b64=outcome.pre_screenshot_b64,
+            after_b64=outcome.post_screenshot_b64,
+        )
+        if shadow is not None:
+            payload["assertions_shadow"] = shadow
         ctx.data_engine.record_trace(
             type="action",
             name=action_name,
-            payload={
-                "action": outcome.action_item,
-                "success": outcome.success,
-                "error_msg": outcome.error_msg,
-                "post_screenshot": post_image_name,
-                "timestamp": time.time(),
-                "relative_time": relative_time,
-                "burst": burst,
-                "action_evidence": _action_evidence(
-                    ctx,
-                    step_id,
-                    action_name,
-                    outcome,
-                    post_image_name,
-                    action_trace_id,
-                    duration,
-                ),
-            },
+            payload=payload,
             status="success" if outcome.success else "failed",
             duration=duration,
             parent_trace_id=parent_id,
