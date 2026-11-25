@@ -160,3 +160,19 @@ def test_probes_that_move_nothing_say_why_the_calibration_is_empty():
     assert result.suggested is None
     assert any("did not move measurably" in note for note in result.notes)
     assert "wake it" in " ".join(result.notes)
+
+
+def test_an_absolute_rig_is_told_the_gain_is_not_on_its_tap_path(monkeypatch):
+    """2026-11-24: taps already used `amove`+`aclick` (traces: `motion_phases: absolute`).
+
+    Calibrating a relative gain there is misleading: it reads like the rig needs the
+    number, when the click never integrates one.
+    """
+
+    controller = _controller(Truth())
+    monkeypatch.setattr(type(controller), "absolute_ready", property(lambda self: True))
+
+    result = asyncio.run(calibrate_pointer(controller))
+
+    assert any("absolute reports" in note for note in result.notes)
+    assert "not on the tap path" in " ".join(result.notes)

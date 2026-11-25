@@ -109,6 +109,21 @@ async def calibrate_pointer(
     notes: list[str] = []
     samples: list[GainSample] = []
 
+    # The tap path is absolute when the sink can place the pointer in one report
+    # (`amove` + `aclick`): no gain, no pointer detection, nothing to calibrate. Measured
+    # 2026-11-24 on the iPhone rig: `relative_pointer.SessionTapController.tap()` took the
+    # absolute branch (traces show ``motion_phases: absolute``) while relative `move` did
+    # not shift the pointer at all. Calibration stays available for sinks without an
+    # absolute report (a bench, an airplayed phone, an old board).
+    absolute_ready = getattr(controller, "absolute_ready", False)
+    if callable(absolute_ready):
+        absolute_ready = absolute_ready()
+    if absolute_ready:
+        notes.append(
+            "this rig taps with absolute reports (amove + aclick): the relative gain is"
+            " not on the tap path, so the measurement below is informational only"
+        )
+
     if capture is None or detector is None:
         return CalibrationResult(
             notes=("this controller has no capture/detector to calibrate with",)

@@ -12,7 +12,7 @@
 | C2 | 后来的采集全部冻结，`ps` 里多个 ffmpeg 各烧 400%+ CPU | 流对象没 `close()` 时子进程不回收，攥着 `USB Video` | ✅ 已修（`weakref.finalize`） |
 | C3 | 起跑即崩：`frame health='black'` | 手机锁屏/息屏，帧全黑；pipeline 当致命错误 | ⏳ 待修（需"唤醒 + 重试一次"） |
 | C4 | 固件回 `ERR mouse not ready`，点击全无反应 | 空闲后 HID 鼠标接口未就绪，需要握手/preflight | ✅ 有对策（先跑 `ios-smoke`） |
-| C5 | `ios-calibrate` 全部返回 `null` 且 `notes: []`；蓝环检测器报一个蓝色 App 图标 | **指针是灰环、且相对 `move` 没有移动它**（停在左边缘）；`calibrate_pointer` 对「全部位移为零」不给原因 | 🟡 原因说明已补（`calibration.py`）；指针不动仍待查 |
+| C5 | `ios-calibrate` 全部返回 `null` 且 `notes: []`；蓝环检测器报一个蓝色 App 图标 | 指针当时处于唤醒/暂停之间的静止状态（相对 `move` 无效）；工具对「全部位移为零」也不给原因 | ✅ 已澄清：唤醒后测得 gain **2.22/2.73**（加速比 1.23）；`calibration.py` 现会说明原因，并注明「本 rig 走绝对点击，gain 不在点击路径上」 |
 | C6 | grounding 找不到指针：`blue circular mouse pointer` 超时或答错 | 描述里写了 `blue`，指示环是灰色；且画面上有蓝色图标可被误配 | ⏳ 待修（prompt 改「灰色圆形指针」，并配 `near` 消歧） |
 | C7 | 同一帧里出现**两个**指针环（请求点一个、左边缘一个） | AssistiveTouch 指针残影／动画帧 | ⚠️ 观察中（grounding 可能选错那个） |
 | C8 | 设了 `ARTEMIS_LOCATE_URL` 却仍打 7861 | iOS profile 只读 `ARTEMIS_IOS_LOCATE_URL` | ✅ 已修（`83ac833`：统一 + 启动日志） |
