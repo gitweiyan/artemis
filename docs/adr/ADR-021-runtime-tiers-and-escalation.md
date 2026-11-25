@@ -67,8 +67,9 @@ Delta.kind ∈ {region_changed, text_appeared, text_gone, caret_moved,
 **C2 决策 → 动作**
 
 ```
-ActionChunk = { id, intent, steps: [Step], expires_ms }
-Step        = { op, object, pre: [Assertion], post: [Assertion], timeout_ms }
+ActionChunk = { id, intent, steps: [Step], expires_ms, preemptions: int }
+Step        = { id, op, object, pre: [Assertion], post: [Assertion], timeout_ms,
+                priority, source ∈ plan|monitor|slow_brain, stale: bool }
 Assertion   ∈ 封闭集，六种原语：
   region_changed(box, min_frac) | text_appeared(text, box) | text_gone(box)
   caret_in_box(box)             | foreground_is(app_family) | overlay_absent(box)
@@ -97,10 +98,45 @@ StepOutcome = { step_id, status: ok|refused|failed|no_effect|skipped,
 | 同一状态摘要重复 | 3 次 | Flash 已有 no-op guard；Pro 没有 |
 | 动作被前置条件拒绝 | 立即（不重试） | ADR-020 `PRECONDITION_FAILED` 现在无升级语义 |
 | chunk 超时或 LLM 调用超预算 | 按 chunk 配置 | 无（B3b 67 次调用无上限） |
+| 同一 chunk 内插队次数超限 | > 2 次（§2.4） | 插队泛滥 = 计划本身错了 |
+| 插队消耗的步骤超过计划步骤数一半 | > 50% | 主任务被临时高优动作饿死 |
 
 升级产物：`EscalationReport = {trigger, evidence: [StepOutcome], state_digest}`，作为 T3 的输入之一。
 
-### 2.4 落地形态（避免"第三份平行架构"）
+### 2.4 动作链的受控抢占（chunk 是优先级队列，不是可变列表）
+
+chunk 的职责是**保护一组动作的不变量**（至多一次、按键释放、顺序、后置断言）。因此“后续发现的高优动作插到队首”必须走同一套 pre/post/abort 机制，而不是绕过它。
+
+**两种抢占，语义不同：**
+
+| 类型 | 语义 | 典型触发 | 对剩余步骤 |
+|---|---|---|---|
+| **A. 中断替换** | 当前 chunk 作废，插入一个带自己 `post` 的高优小 chunk | 弹窗遮挡、前台应用变化、断言连败 | **全部丢弃**，回 T3 重规划 |
+| **B. 前插** | 当前步骤已完成且 `post` 已判定，高优动作排到下一个之前，其余保留 | “先关 Cookie 条再继续滚动” | 其余步骤置 `stale=true`，**必须用新画面重判 `pre`** 才能继续；重判不过则丢弃 |
+
+B 类**必须重新校验**：11-19 事故的本质就是“画面已变、剩余步骤照旧执行”；允许前插却不重校验，等于把这个漏洞开放给抢占机制。
+
+**谁能插**（权限收口，防止“临时起意”变成优先级）：
+
+| 来源 | 可否 | 附加要求 |
+|---|---|---|
+| M 监控 | ✅ | 确定性触发：`overlay_appeared` / `foreground_changed` / 断言连败 |
+| T3 慢脑 | ✅ | 必须带 `state_digest` + 触发证据，等价于一次重规划 |
+| T1 快控 | ❌ | 快档只执行列表；让它插队等于让它规划 |
+| T2 定位传感器 | ❌ | 传感器无决策权（§2.1） |
+
+每次插入必须记 `chunk_events: [{op: insert, reason, source, at_step, evidence}]`，否则事后无法解释“执行顺序为何与计划不同”。
+
+**四个禁止插队的时刻**（这是“动作链保护”的实质）：
+
+1. 原语执行中（按下未释放）→ 必须先 `release_all()`；
+2. 不可逆动作进行中（提交订单／发送消息／支付）→ 只允许等它完成或显式取消；
+3. 后置断言未判完 → 否则该步骤的成功与否永远没有结论；
+4. 不可逆动作**之后**的那一步之前 → 必须先校验不可逆动作的结果。
+
+**触发源必须是 C1 的 `deltas`**：抢占是 `overlay_appeared` / `foreground_changed` 的消费者。没有变化通道的抢占只能靠模型临时判断，而那正是 11-19 出错的位置。
+
+### 2.5 落地形态（避免"第三份平行架构"）
 
 - 四档是**运行时职责视图**，不是目录分层；所有代码仍落在既有 L1–L5 中（T1 在 L2、T2 在 L3、T0 在 reflex、M 横向）。
 - 不新增执行通道：T1 只**编排**既有 `ActionService`（ADR-017）。
@@ -112,6 +148,7 @@ StepOutcome = { step_id, status: ok|refused|failed|no_effect|skipped,
 |---|---|---|
 | 直接上"云/端双系统"（云端 Planner + 端侧 Executor 进程分离） | 否 | 本仓库的"端侧"就是 runner 本身，"云端"只是 LLM API；进程分离不减少轮次，只增加序列化与部署复杂度 |
 | 引入小 VLM 当"快脑" | 暂否 | 每次仍付一轮（中位 2.8 s）；无证据表明存在"确定性信号判不了"的稳定失败类别 |
+| chunk 做成可自由插队的可变列表 | 否 | 插队若不经 pre/post 与边界规则，就等于把“画面已变仍继续执行”的漏洞（11-19）开放给优先级机制；本 ADR 用受控抢占（§2.4）替代 |
 | 只做异步观测（ObservationFeed） | 否（作为 P2） | observe 仅占 3%，单独做拿不到主要收益；但它是 C1 的前置 |
 | 只做动作分块、不做断言 | 否 | 会复现 11-19：块内多步在失效画面上连续执行 |
 | 用自然语言 verify（现 checker）替代断言 | 否 | 无法在 150 ms 内判定，且不可机检；checker 保留为任务级验收，不是步级断言 |
@@ -121,7 +158,7 @@ StepOutcome = { step_id, status: ok|refused|failed|no_effect|skipped,
 - **Port/DTO（新增）**：`ActionChunk` / `Step` / `Assertion`（封闭集）/ `StepOutcome` / `Delta`（core 契约）；`ObservationPort` 增加 `deltas` 输出（向后兼容：默认空列表）。
 - **Capability**：不新增能力 ID；`caret_in_box` 与 `foreground_is` 分别依赖 `TEXT_INPUT` 与 `WINDOW_INSPECT`（后者在 iOS 仍 `unknown`）。
 - **Adapter/Profile**：T2 需要 grounding 返回 box（GPI 支持，链路需保留）；`caret_in_box` 需要 T1 侧的区域差分（现成 `safety/pixel.py`）。
-- **L2**：`chunk_runner.py` 新增；`validator/execution_loop.py` 的 burst 语义并入 chunk 语义（ADR-020 守卫 A 成为"非预期 delta → 熔断"的一个实例）。
+- **L2**：`chunk_runner.py` 新增（含优先级队列与抢占边界判定）；`chunk_events` 写入 trace；`validator/execution_loop.py` 的 burst 语义并入 chunk 语义（ADR-020 守卫 A 成为"非预期 delta → 熔断"的一个实例）。
 - **测试**：断言原语契约测试、chunk 执行器单测、升级条件单测（离线可跑）、真机基线对比。
 
 ## 5. Migration and rollback
@@ -138,6 +175,7 @@ StepOutcome = { step_id, status: ok|refused|failed|no_effect|skipped,
 
 1. 断言原语：六种各自的正/负例（合成图与合成 OCR 文本）。
 2. `chunk_runner`：断言通过→继续；断言失败 2 次→升级；非预期 delta→立即熔断；chunk 超时→升级；`PRECONDITION_FAILED`→不重试直接升级。
+2b. 抢占：中断替换丢弃剩余步骤；前插后剩余步骤 `stale` 且必须重判 `pre`（重判失败则丢弃）；按下的键未释放时拒绝插队；插队超 2 次升级；插队步数过半升级。
 3. shadow 回放：用 B3b/B2 的 trace 离线复算"每步若带断言，会触发哪条升级"，输出统计表。
 4. 真机：B3b 同 goal 复跑，对比 `LLM 调用数`、`输入环节耗时`、`action_failed`、`capability_degraded`。
 
@@ -151,5 +189,7 @@ StepOutcome = { step_id, status: ok|refused|failed|no_effect|skipped,
 | D4 | **小 VLM 快脑的准入门槛** | 建议写成"必须有一类步骤在 shadow 数据里 ≥30% 稳定失败且确定性信号判不了"，否则不加 |
 | D5 | **六种断言是否够** | 首批只实现 `region_changed` / `text_appeared` / `caret_in_box` / `foreground_is`；另两种按需 |
 | D6 | **`caret_in_box` 的机台可行性** | caret 仅 1–2 px、约 0.5 Hz 闪；需先做 10 Hz 抓帧 × 3 s 的真机检出率实验（半天），未过则不纳入首批 |
+| D7 | **抢占策略三参数**（暂定值，批准时可改）：① 每 chunk 最多插队 **2** 次；② 插队不打断“已完成但断言未判完”的步骤；③ 不可逆动作之后那一步之前不插队 | 三者共同决定抢占是否会引入新的不确定性 |
+| D8 | **抢占触发源依赖 C1** | `deltas` 未落地前，抢占只允许由 T3（重规划）发起；M 侧的确定性触发延后启用 |
 
 未验证项：iOS 上 10 Hz 连续抓帧的长期稳定性（初步 15.8 fps、内容与单帧一致）；box 质量样本目前仅 1 个；grounding 在"同类控件二选一"上的准确率未知。
