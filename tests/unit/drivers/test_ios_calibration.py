@@ -142,3 +142,21 @@ def test_a_controller_without_a_camera_cannot_calibrate():
 
     assert result.suggested is None
     assert "no capture" in " ".join(result.notes)
+
+
+def test_probes_that_move_nothing_say_why_the_calibration_is_empty():
+    """2026-11-24: `ios-calibrate` printed all nulls with `notes: []`.
+
+    The pointer sat still for every probe (relative moves had no effect), so no gain
+    could be fitted — and the result carried no reason at all.
+    """
+
+    class Frozen(Truth):
+        def _move(self, dx, dy):  # the pointer never moves
+            return None
+
+    result = asyncio.run(calibrate_pointer(_controller(Frozen())))
+
+    assert result.suggested is None
+    assert any("did not move measurably" in note for note in result.notes)
+    assert "wake it" in " ".join(result.notes)

@@ -152,6 +152,18 @@ async def calibrate_pointer(
     if not samples:
         return CalibrationResult(notes=tuple(notes) or ("no pointer was ever seen",))
 
+    # Samples that all have zero displacement mean the *moves* did nothing (the pointer
+    # is parked, paused, or driven by another path). Without this note the result is an
+    # all-null calibration with an empty reason, which is what `artemis ios-calibrate`
+    # printed on the 2026-11-24 rig: the pointer sat at the left edge and every relative
+    # move left it there, while an absolute `amove` did place it.
+    if fit_gain(samples, "x") is None or fit_gain(samples, "y") is None:
+        notes.append(
+            f"pointer did not move measurably ({len(samples)} probes, no usable"
+            " displacement): wake it (one 60-unit move), check AssistiveTouch is on and"
+            " not paused, or confirm the board drives this pointer by absolute moves"
+        )
+
     small_band = [sample for sample in samples if sample.magnitude <= 40]
     large_band = [sample for sample in samples if sample.magnitude > 40]
     small_x, small_y = fit_gain(small_band, "x"), fit_gain(small_band, "y")

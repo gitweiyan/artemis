@@ -12,8 +12,8 @@
 | C2 | 后来的采集全部冻结，`ps` 里多个 ffmpeg 各烧 400%+ CPU | 流对象没 `close()` 时子进程不回收，攥着 `USB Video` | ✅ 已修（`weakref.finalize`） |
 | C3 | 起跑即崩：`frame health='black'` | 手机锁屏/息屏，帧全黑；pipeline 当致命错误 | ⏳ 待修（需"唤醒 + 重试一次"） |
 | C4 | 固件回 `ERR mouse not ready`，点击全无反应 | 空闲后 HID 鼠标接口未就绪，需要握手/preflight | ✅ 有对策（先跑 `ios-smoke`） |
-| C5 | `ios-calibrate` 全部返回 `null`；自研环检测稳定返回 (1,0) | **指针外观是灰环，不是蓝环** → `BluePointerDetector` 的色相区间抓不到，锁在角落蓝色元素上 | ⏳ 待修（改用形状/灰度检测或换 prompt） |
-| C6 | grounding 找不到指针：`blue circular mouse pointer` 超时或答错 | 描述里写了 `blue`，本机台的指示环是灰色 | ⏳ 待修（prompt 改为"灰色圆形/圆形指针"） |
+| C5 | `ios-calibrate` 全部返回 `null` 且 `notes: []`；蓝环检测器报一个蓝色 App 图标 | **指针是灰环、且相对 `move` 没有移动它**（停在左边缘）；`calibrate_pointer` 对「全部位移为零」不给原因 | 🟡 原因说明已补（`calibration.py`）；指针不动仍待查 |
+| C6 | grounding 找不到指针：`blue circular mouse pointer` 超时或答错 | 描述里写了 `blue`，指示环是灰色；且画面上有蓝色图标可被误配 | ⏳ 待修（prompt 改「灰色圆形指针」，并配 `near` 消歧） |
 | C7 | 同一帧里出现**两个**指针环（请求点一个、左边缘一个） | AssistiveTouch 指针残影／动画帧 | ⚠️ 观察中（grounding 可能选错那个） |
 | C8 | 设了 `ARTEMIS_LOCATE_URL` 却仍打 7861 | iOS profile 只读 `ARTEMIS_IOS_LOCATE_URL` | ✅ 已修（`83ac833`：统一 + 启动日志） |
 | C9 | 输入框已聚焦，`input_text` 报 `no_effect` 并整单中止 | 聚焦点击在已聚焦字段上不产生画面变化，被当成失败 | ⏳ 待修（ADR-019 §7；台账 §16 I1） |
@@ -51,13 +51,15 @@
 - **证据**：2026-11-24 空闲约 10 分钟后出现；跑一次 `artemis ios-smoke`（含握手 + preflight）即恢复。
 - **对策**：任何真机任务前先跑 smoke；这不是 agent 能自愈的状态。
 
-## C5 · 指针是灰环，蓝环检测器失明
+## C5 · 指针是灰环、相对移动不生效，蓝环检测器锁到蓝色图标
 
 - **症状**：`artemis ios-calibrate` 返回 `{"suggested": null, "notes": []}`；自研环检测对任意目标都返回 **(1,0)**。
 - **证据**：`mouse_move_abs(500,300)` 后成像显示指针确实在 **(224,292)**（即请求位置，说明**绝对映射是对的**），但 `BluePointerDetector.detect()` 返回 (1,0)——它锁在画面左上角的蓝色元素上。
 - **根因**：本机台的 AssistiveTouch 指针是**灰色环**；检测器的色相区间 `(90,135)` 是给蓝环调的。
 - **影响**：`ios-calibrate` 量不出 gain；任何依赖 `pointer_missing/pointer_off_target` 的分支都会失真。
-- **待修**：① 检测器改用"圆环形状 + 灰度对比"（不再依赖蓝色）；② 或先确认这台机器能否把指针外观调成蓝色（设置 → 辅助功能 → 触控 → 指针控制）。
+- **同一天的补充测量（16:02 帧）**：指针环停在**左边缘 (≈30,300)**，而 `BluePointerDetector` 报的是 **(278,474) = DeepSeek 蓝色图标**；随后 `home` + 两次 `move(+75,+75)` 后位置**完全不变** → **相对移动没有驱动指针**，而这正是 `calibrate_pointer` 全部为零的原因。
+- **诊断缺口（已修）**：`calibrate_pointer` 在「有样本但位移全为零」时返回 `suggested: null, notes: []`——看起来像「没报错」，实际什么都没测到。现在会明确写出 `pointer did not move measurably (N probes)…wake it…`，并加了单测（`tests/unit/drivers/test_ios_calibration.py`）。
+- **待查**：① 指针为何不响应相对 `move`（AssistiveTouch 暂停？需要 60 单位唤醒？还是这一版只吃 `amove`）；② 检测器要认灰环，但必须和 AssistiveTouch **菜单按钮**（同为灰色圆圈）区分——`PointerTracker` 已有 `menu_box` 掩码与 `near` 消歧，我试过的朴素 Hough 版本会命中菜单按钮 (369,365)，已回退不入库。
 
 ## C6 · 描述里写 "blue" 会答错
 
