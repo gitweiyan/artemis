@@ -40,6 +40,7 @@ ARTEMIS_ESP32_PORT=<port> ARTEMIS_LOCATE_URL=http://127.0.0.1:7862 \
 | **B2** | `打开微信，搜索并进入「猫眼电影」小程序，选一部正在热映的电影，记录 1 个今天可购的场次（影院名称 + 开场时间 + 票价）到笔记 movie_ticket，并在最终回答里报告这三个字段` | pro | `base-T2-wechat-movie_PASS_2026-11-24T13-14-00` | ✅ PASS | 16 / 411.3 s | verify 6/6；`failure_counts={action_failed:5}`、`capability_degraded=true`；答案：饥饿游戏：收获日出 / 0090影城萧山宝龙店 / 今天 14:10 / ¥27.9 起 |
 | **B3a** | `打开淘宝 App，搜索「AirPods Pro」，在搜索结果里记录 3 个不同的商品（商品名 + 价格，尽量带店铺名）到笔记 taobao_airpods_prices，并在最终回答里报告这 3 条` | pro | `base-B3a-taobao_PASS_2026-11-24T13-38-21` | ⚠️ 完成但 verify 未过 | 31 / 619.9 s | verify 4 项全 inconclusive（笔记里已有 4 个候选价，未按 3 条收口）；`action_failed=7`、`observation_stale=3`（49.8 s）、`capability_degraded=true`；笔记里记录了坐标异常：**归一化 y ≈ 渲染像素 y / 2.41** |
 | **B3b** | `打开京东 App，搜索「AirPods Pro」，只看搜索结果第一屏：把 3 个商品的名称与价格记录到笔记 jd_airpods_prices（不要进入商品详情页），并在最终回答里报告这 3 条` | pro | `base-B3b-jd_PASS_2026-11-24T13-48-56` | ✅ PASS | 15 / 333.1 s | verify 5/5；`action_failed=6`、`capability_degraded=true`；搜索框被重试 **7 次**（预检多次拒绝：红点落在搜索历史区） |
+| **B3b-shadow** | 同 B3b（加 `ARTEMIS_SHADOW_ASSERTIONS=1`） | pro | `B3b-shadow_PASS_2026-11-25T21-36-54` | ✅ PASS | **14 / 219.7 s** | verify 4/4；`action_failed=5`；13 个动作全部带 `assertions_shadow`（ok 2 / unknown 8 / FAIL 3，0 误报、漏 2）——影子模式**不新增抓帧、不改行为** |
 | **B4** | `回到「设置」首页，打开「蓝牙」页面，报告蓝牙开关当前是打开还是关闭` | pro | `gpi-ios-bt_PASS_2026-11-24T12-53-46` | ✅ PASS | 7 / 76.0 s | 答案：蓝牙=打开；1 次 grounding（1.1 s） |
 
 ## 3. 对比口径（每轮都要抄这 6 个数）
