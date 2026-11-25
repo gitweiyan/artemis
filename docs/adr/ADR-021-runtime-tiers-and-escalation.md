@@ -1,0 +1,155 @@
+# ADR-021: 运行时四档模型（T0 反射 / T1 快控 / T2 定位传感器 / T3 慢脑）与升级契约
+
+- **Status:** Proposed（未批准前不得合入改变公共契约的实现；本文第 7 节列出需要批准的具体项）
+- **Date:** 2026-11-24
+- **Owners:** ARTEMIS architecture maintainers
+- **Blocks:** Action Chunk 协议；可判定断言原语；按步路由（快/慢）；守卫与预算的实时可见性
+- **Related:** [ADR-004](ADR-004-action-intent-command-receipt.md)（动作状态语义）、[ADR-013](ADR-013-runtime-boundary-observation-cleanup.md)（ObservationPort 唯一观测权威）、[ADR-016](ADR-016-observation-actuation-selection.md)（Means × AccessPlan）、[ADR-017](ADR-017-l2-action-entry.md)（ActionService 唯一入口）、[ADR-019](ADR-019-keyboard-vocabulary.md)/[ADR-020](ADR-020-window-inspect-focus-guards.md)（键盘词汇、焦点守卫）；`AGENTS.md` §4（Reflex 边界）；基线 [`docs/ios-task-baselines.md`](../ios-task-baselines.md)
+
+## 1. Context and problem
+
+### 1.1 实测证据（2026-11-24，iOS 真机，GroundingPI 定位）
+
+| 运行 | 总耗时 | LLM 调用 | 单次中位 | LLM 合计 | locate | dispatch | observe |
+|---|---|---|---|---|---|---|---|
+| B2 微信电影票（PASS） | 411 s | **81** | 2.8 s | **403 s** | 9.2 s | 25.4 s | 11.4 s |
+| B3b 京东比价（PASS） | 333 s | **67** | 2.9 s | **298 s** | 12.0 s | 31.6 s | 10.1 s |
+
+- **耗时不在感知，在轮次**：observe 占 2.8–3.0%，而"每次动作 = 3–5 次 LLM 往返"占 90% 以上。
+- **B3b 的输入环节 173 s**：12 个带坐标动作，6 次失败（4 次像素预检拒绝 + 2 次 `no_effect`），每次失败 ≈ 一次 5 s 的 VLM 判断 + 一整轮模型重试。
+- **没有"断言"这个概念**：动作只声明"做什么"，不声明"做完应该是什么样"；失败与否由像素变化率（1% 阈值）和 VLM 判官的散文式推理决定，因此**同一目标可以连续重试 6 次**而系统没有升级条件。
+- **守卫与预算不可见**：ADR-020 的两层守卫在 iOS 上 dormant（无 `window.inspect`），运行记录里看不出来；`degradations` 要累计 3 次动作失败才置位。
+- **grounding 是传感器而非决策者**：GroundingPI 定位 1.1 s（20 次样本 0.9–1.4 s），但在"空白处"这类需要判断的目标上 3 帧错 2 帧；bbox 能力存在（`<129><92><313><112>`）而链路丢弃。
+
+### 1.2 问题归因：缺的不是模型，是三条线间契约
+
+| 契约 | 今天的缺失 | 直接后果 |
+|---|---|---|
+| 观测 → 决策 | 只有"帧 + age"（`observation_skew`），**没有"变了什么"**（`grep epoch/changes_since` 零命中） | 模型每步都重新看图重新想 → 67–81 轮 |
+| 决策 → 动作 | 动作只有 `(verb, target)`，没有前置/后置断言 | `no_effect` 只能猜；判官只能用 5 s 的自然语言兜底 |
+| 动作 → 管控 | 拒绝/失败写进 warnings，缺少类型化结果与断言结论 | 静默降级，`capability_degraded` 滞后 |
+
+### 1.3 与既有决策的关系（本文不重开任何已决事项）
+
+- 动作状态语义仍归 ADR-004；本文只要求**每步结果携带断言结论**，不新增状态机。
+- 观测权威仍归 ADR-013；本文要求 ObservationPort **增加"变化"输出**，不新建第二个观测真相。
+- 高频闭环仍归 `reflex/`（AGENTS.md §4）；本文把 T0 明确指派给它，**不新建执行通道**。
+- 键盘词汇、焦点守卫仍归 ADR-019/020；本文把它们的拒绝归入统一升级条件。
+
+## 2. Decision
+
+### 2.1 四档 + 一监控（按"决策所需信息"而非"模型大小"分层）
+
+| 档 | 时间尺度 | 谁来做 | 输入 → 输出 | 仓库落点 |
+|---|---|---|---|---|
+| **T0 反射/执行** | 每帧 10–100 ms | 确定性控制 | 原语 + 参数 → 设备 I/O；保证按键释放、至多一次、deadline | `reflex/`（既有，不得并入 LLM 循环） |
+| **T1 快控** | 100 ms–1 s | **确定性策略 + 断言**（不是模型） | chunk 的下一步 + 六种断言判定 | **新增** `artemis/actions/chunk_runner.py`（L2） |
+| **T2 定位传感器** | 0.9–2 s | grounding 模型 | 描述 + 帧 → box（+ 置信/失败原因） | `perception/locate_anything.py`、GPI 服务 |
+| **T3 慢脑** | 5–20 s | LLM | 状态 + 变化 + 历史 → **新的 chunk** | `graph/`、`agents/{planner,operator}` |
+| **M 监控** | 常驻 | 横向 | 每档耗时/调用数/守卫状态/incident；触发升级或熔断 | `telemetry/`、`runtime/degradations.py` |
+
+**"快脑"不是第二个模型。** 屏幕操控没有可微动力学，毫秒级只能来自"已知状态 + 已排好的动作"。新增一个小 VLM 仍然要付一轮往返（今天的中位 2.8 s），对轮次问题没有帮助；只有当存在**经测量稳定失败、且确定性信号判不了**的步骤类别时，才允许按 §7 D4 的流程引入。
+
+### 2.2 三条线间契约（本文的核心，可独立于分层单独实施）
+
+**C1 观测 → 决策**
+
+```
+ObservedState = {
+  snapshot: FrameRef,            # 复用 ADR-013 的 FrameRef
+  deltas:   [Delta],             # 自上一决策以来发生的类型化变化
+  freshness_ms: int,             # 快照年龄（替代"只有 skew 告警"）
+}
+Delta.kind ∈ {region_changed, text_appeared, text_gone, caret_moved,
+              foreground_changed, overlay_appeared, keyboard_changed}
+```
+
+**C2 决策 → 动作**
+
+```
+ActionChunk = { id, intent, steps: [Step], expires_ms }
+Step        = { op, object, pre: [Assertion], post: [Assertion], timeout_ms }
+Assertion   ∈ 封闭集，六种原语：
+  region_changed(box, min_frac) | text_appeared(text, box) | text_gone(box)
+  caret_in_box(box)             | foreground_is(app_family) | overlay_absent(box)
+```
+
+规则：**除 `wait_for_delay` 外，没有 `post` 的 step 不被接受**（没有后置断言的步骤等于"做完不知道对不对"，正是今天的 6 次重试的成因）。
+
+**C3 动作 → 监控**
+
+```
+StepOutcome = { step_id, status: ok|refused|failed|no_effect|skipped,
+                code: ActionCode, assertions: [{kind, ok, evidence}],
+                timings_ms: {locate, dispatch, settle, read_back},
+                incident: canonical | null, deltas_observed: [Delta] }
+```
+
+要求：`assertions` 必须逐条落盘（trace），否则管控档无法区分"动作成功"与"目标达成"。
+
+### 2.3 升级阶梯（可靠性来自"什么时候交还控制权"，不是模型多强）
+
+| 条件（T1 → T3） | 阈值 | 今天的对应失败 |
+|---|---|---|
+| 后置断言连续不成立 | 2 次 | B3b 输入框 6 次重试（无断言、无升级） |
+| 出现非预期 delta（弹窗/前台变化） | 立即 | 11-19 事故（连发在失效画面上执行） |
+| T2 两次返回的框非法/不一致 | 2 次 | 京东预检 4 次拒绝的根因之一 |
+| 同一状态摘要重复 | 3 次 | Flash 已有 no-op guard；Pro 没有 |
+| 动作被前置条件拒绝 | 立即（不重试） | ADR-020 `PRECONDITION_FAILED` 现在无升级语义 |
+| chunk 超时或 LLM 调用超预算 | 按 chunk 配置 | 无（B3b 67 次调用无上限） |
+
+升级产物：`EscalationReport = {trigger, evidence: [StepOutcome], state_digest}`，作为 T3 的输入之一。
+
+### 2.4 落地形态（避免"第三份平行架构"）
+
+- 四档是**运行时职责视图**，不是目录分层；所有代码仍落在既有 L1–L5 中（T1 在 L2、T2 在 L3、T0 在 reflex、M 横向）。
+- 不新增执行通道：T1 只**编排**既有 `ActionService`（ADR-017）。
+- 不新增观测真相：C1 由 `ObservationPort` 扩展输出，不新建状态池。
+
+## 3. Alternatives considered
+
+| 方案 | 结论 | 理由 |
+|---|---|---|
+| 直接上"云/端双系统"（云端 Planner + 端侧 Executor 进程分离） | 否 | 本仓库的"端侧"就是 runner 本身，"云端"只是 LLM API；进程分离不减少轮次，只增加序列化与部署复杂度 |
+| 引入小 VLM 当"快脑" | 暂否 | 每次仍付一轮（中位 2.8 s）；无证据表明存在"确定性信号判不了"的稳定失败类别 |
+| 只做异步观测（ObservationFeed） | 否（作为 P2） | observe 仅占 3%，单独做拿不到主要收益；但它是 C1 的前置 |
+| 只做动作分块、不做断言 | 否 | 会复现 11-19：块内多步在失效画面上连续执行 |
+| 用自然语言 verify（现 checker）替代断言 | 否 | 无法在 150 ms 内判定，且不可机检；checker 保留为任务级验收，不是步级断言 |
+
+## 4. Impact
+
+- **Port/DTO（新增）**：`ActionChunk` / `Step` / `Assertion`（封闭集）/ `StepOutcome` / `Delta`（core 契约）；`ObservationPort` 增加 `deltas` 输出（向后兼容：默认空列表）。
+- **Capability**：不新增能力 ID；`caret_in_box` 与 `foreground_is` 分别依赖 `TEXT_INPUT` 与 `WINDOW_INSPECT`（后者在 iOS 仍 `unknown`）。
+- **Adapter/Profile**：T2 需要 grounding 返回 box（GPI 支持，链路需保留）；`caret_in_box` 需要 T1 侧的区域差分（现成 `safety/pixel.py`）。
+- **L2**：`chunk_runner.py` 新增；`validator/execution_loop.py` 的 burst 语义并入 chunk 语义（ADR-020 守卫 A 成为"非预期 delta → 熔断"的一个实例）。
+- **测试**：断言原语契约测试、chunk 执行器单测、升级条件单测（离线可跑）、真机基线对比。
+
+## 5. Migration and rollback
+
+三阶段，逐段可回滚（开关 `ARTEMIS_CHUNK_FLOW=off|shadow|on`）：
+
+1. **shadow（不改行为）**：T3 仍逐步决策，T1 计算断言与升级候选并**只记录不执行**。用 B2/B3b 回放与真机跑一轮，得到"今天这 6 次失败会被哪条升级条件截断"的真实数据，用来定阈值。
+2. **on（单步 chunk）**：chunk 长度先固定为 1（只启用断言与升级，不改变决策频率）→ 验证断言正确率。
+3. **多步 chunk**：长度 3–6，启用 T1 自主执行与熔断；`ARTEMIS_CHUNK_MAX_STEPS` 控制。
+
+回滚：开关置 `off` 即回到今天的逐步执行；DTO 为新增，旧路径不读它们。
+
+## 6. Test evidence (planned)
+
+1. 断言原语：六种各自的正/负例（合成图与合成 OCR 文本）。
+2. `chunk_runner`：断言通过→继续；断言失败 2 次→升级；非预期 delta→立即熔断；chunk 超时→升级；`PRECONDITION_FAILED`→不重试直接升级。
+3. shadow 回放：用 B3b/B2 的 trace 离线复算"每步若带断言，会触发哪条升级"，输出统计表。
+4. 真机：B3b 同 goal 复跑，对比 `LLM 调用数`、`输入环节耗时`、`action_failed`、`capability_degraded`。
+
+## 7. Residual risks / 待批准项
+
+| # | 事项 | 说明 |
+|---|---|---|
+| D1 | **ActionChunk / Assertion 进入公共 DTO** | 需要本 ADR 转为 Accepted |
+| D2 | **ObservationPort 增加 `deltas`** | ADR-013 的接口扩展；默认空列表保持兼容 |
+| D3 | **升级条件成为动作语义的一部分** | 与 ADR-004 的 receipt 状态如何共存（建议：断言结果进 receipt 的 evidence，不改状态机） |
+| D4 | **小 VLM 快脑的准入门槛** | 建议写成"必须有一类步骤在 shadow 数据里 ≥30% 稳定失败且确定性信号判不了"，否则不加 |
+| D5 | **六种断言是否够** | 首批只实现 `region_changed` / `text_appeared` / `caret_in_box` / `foreground_is`；另两种按需 |
+| D6 | **`caret_in_box` 的机台可行性** | caret 仅 1–2 px、约 0.5 Hz 闪；需先做 10 Hz 抓帧 × 3 s 的真机检出率实验（半天），未过则不纳入首批 |
+
+未验证项：iOS 上 10 Hz 连续抓帧的长期稳定性（初步 15.8 fps、内容与单帧一致）；box 质量样本目前仅 1 个；grounding 在"同类控件二选一"上的准确率未知。
