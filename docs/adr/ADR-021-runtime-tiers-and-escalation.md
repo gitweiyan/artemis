@@ -72,7 +72,7 @@ Step        = { id, op, object, pre: [Assertion], post: [Assertion], timeout_ms,
                 priority, source ∈ plan|monitor|slow_brain, stale: bool }
 Assertion   ∈ 封闭集，六种原语：
   region_changed(box, min_frac) | text_appeared(text, box) | text_gone(box)
-  caret_in_box(box)             | foreground_is(app_family) | overlay_absent(box)
+  caret_visible(box)            | foreground_is(app_family) | overlay_absent(box)
 ```
 
 规则：**除 `wait_for_delay` 外，没有 `post` 的 step 不被接受**（没有后置断言的步骤等于"做完不知道对不对"，正是今天的 6 次重试的成因）。
@@ -225,8 +225,8 @@ B 类**必须重新校验**：11-19 事故的本质就是“画面已变、剩�
 ## 4. Impact
 
 - **Port/DTO（新增）**：`ActionChunk` / `Step` / `Assertion`（封闭集）/ `StepOutcome` / `Delta`（core 契约）；`ObservationPort` 增加 `deltas` 输出（向后兼容：默认空列表）。
-- **Capability**：不新增能力 ID；`caret_in_box` 与 `foreground_is` 分别依赖 `TEXT_INPUT` 与 `WINDOW_INSPECT`（后者在 iOS 仍 `unknown`）。
-- **Adapter/Profile**：T2 需要 grounding 返回 box（GPI 支持，链路需保留）；`caret_in_box` 需要 T1 侧的区域差分（现成 `safety/pixel.py`）。
+- **Capability**：不新增能力 ID；`caret_visible` 与 `foreground_is` 分别依赖 `TEXT_INPUT` 与 `WINDOW_INSPECT`（后者在 iOS 仍 `unknown`）。
+- **Adapter/Profile**：T2 需要 grounding 返回 box（GPI 支持，链路需保留）；`caret_visible` 在框内做列向剖面（纯 PIL，无需 cv2）。
 - **L2**：`chunk_runner.py` 新增（含优先级队列与抢占边界判定）；`chunk_events` 写入 trace；`validator/execution_loop.py` 的 burst 语义并入 chunk 语义（ADR-020 守卫 A 成为"非预期 delta → 熔断"的一个实例）。
 - **测试**：断言原语契约测试、chunk 执行器单测、升级条件单测（离线可跑）、真机基线对比。
 
@@ -257,8 +257,8 @@ B 类**必须重新校验**：11-19 事故的本质就是“画面已变、剩�
 | D2 | **ObservationPort 增加 `deltas`** | ADR-013 的接口扩展；默认空列表保持兼容 |
 | D3 | **升级条件成为动作语义的一部分** | 与 ADR-004 的 receipt 状态如何共存（建议：断言结果进 receipt 的 evidence，不改状态机） |
 | D4 | **小 VLM 快脑的准入门槛** | 建议写成"必须有一类步骤在 shadow 数据里 ≥30% 稳定失败且确定性信号判不了"，否则不加 |
-| D5 | **六种断言是否够** | 首批只实现 `region_changed` / `text_appeared` / `caret_in_box` / `foreground_is`；另两种按需 |
-| D6 | **`caret_in_box` → 有条件 GO（2026-11-24）** | 采集层已修（9.4 fps、95/95 唯一帧）；Spotlight 搜索框 **3 次闪烁/4 s**（宽 2–3 px，空框与有内容各测一次）。**误报抽样**：主屏 / 信息列表（静止 + 指针移动）各 4 s 均判 `static_line`、0 翻转。判据固定为“**翻转 ≥2 次/2 s**”。**未完成**：跨 App 第二个字段——绝对指针校准偏约 25 px（瞄准「设置」打开了「信息」），需先跑 `ios-calibrate` 或改用 `manage_app` 启动 App |
+| D5 | **六种断言是否够** | 首批实现 `region_changed` / `text_appeared` / `caret_visible` / `foreground_is`；`overlay_absent` 已实现但未接入规则 |
+| D6 | **`caret_visible` → GO（单帧，2026-11-25 定案）** | 采集层已修（9.4 fps、95/95 唯一帧）；Spotlight 搜索框 **3 次闪烁/4 s**（宽 2–3 px，空框与有内容各测一次）。**误报抽样**：主屏 / 信息列表（静止 + 指针移动）各 4 s 均判 `static_line`、0 翻转。判据固定为“**翻转 ≥2 次/2 s**”。**未完成**：跨 App 第二个字段——绝对指针校准偏约 25 px（瞄准「设置」打开了「信息」），需先跑 `ios-calibrate` 或改用 `manage_app` 启动 App |
 | D7 | **抢占策略三参数**（暂定值，批准时可改）：① 每 chunk 最多插队 **2** 次；② 插队不打断“已完成但断言未判完”的步骤；③ 不可逆动作之后那一步之前不插队 | 三者共同决定抢占是否会引入新的不确定性 |
 | D8 | **抢占触发源依赖 C1** | `deltas` 未落地前，抢占只允许由 T3（重规划）发起；M 侧的确定性触发延后启用 |
 | D9 | **recovery 目录的归属与风险审批** | 建议：目录项入库需一条 `docs/` 记录 + 契约测试；`risky` 项（同意协议／登录／支付）逐条人工批准，且在任务计划里显式授权才可用 |
@@ -281,10 +281,12 @@ B 类**必须重新校验**：11-19 事故的本质就是“画面已变、剩�
 
 1. **采集层阻塞已解决**：`UvcStream` 现在带 `-fps_mode passthrough`，且流对象被丢弃时会 reap 子进程；单测 `tests/unit/adapters/test_uvc_stream.py` 钉住这两点。
 2. **`deltas` 的实时性不再被采集层挡住**：9.4 fps 足以支撑"帧间比较 + 变化事件"（caret 的 0.5 Hz 闪烁在 9.4 fps 下每周期有 ~18 帧覆盖）。
-3. `caret_in_box` 的可行性回到**待复测**：采集修好之后要重跑 §7.1 的检出率/误报实验，通过才能进首批断言。
+3. 光标检出（实验用 `tools/caret_probe.py` 统计闪烁周期）的可行性回到**待复测**：采集修好之后要重跑 §7.1 的检出率/误报实验，通过才能进首批断言。
 5. **caret 检测（采集修复后复测，2026-11-24）**：Spotlight 搜索框 4 s / 24 帧 → **3 个闪烁周期**，caret 宽 2 px；输入 `abc` 后同样 3 个周期、宽 3 px。主屏（无输入框）同一区域 24/24 帧都有"细线"，但**翻转次数为 0** → 判据必须是"翻转 ≥2 次/2 s"，不能是"存在一条细线"。
-5b. **跨 App 复测（同日，绝对点击定位字段）**：微信搜索框 4 s / 27 帧 → **3 个周期**（宽 1 px）；京东搜索框那次点击落在了"搜索发现"建议行上（打开了内嵌页面），该页 **无聚焦输入框 → `verdict=none`（0 翻转）**，即没有误报。至此 `caret_in_box` 在 **2 个 App 的字段上成立**（Spotlight、微信），在 **3 个无字段界面（主屏、信息列表、京东内嵌页）上一次都没误报**。
-6. 因此 `caret_in_box(box)` 的定义改为：**一段时间内该框内细长竖线出现/消失至少 2 次**；单帧特征不足以判定。残余风险：动画界面（加载指示、录制红点、视频）可能产生同类翻转，需要按 App 白名单或提高阈值。
+5b. **跨 App 复测（同日，绝对点击定位字段）**：微信搜索框 4 s / 27 帧 → **3 个周期**（宽 1 px）；京东搜索框那次点击落在了"搜索发现"建议行上（打开了内嵌页面），该页 **无聚焦输入框 → `verdict=none`（0 翻转）**，即没有误报。至此光标检出在 **2 个 App 的字段上成立**（Spotlight、微信），在 **3 个无字段界面（主屏、信息列表、京东内嵌页）上一次都没误报**（这批数据后来支撑了单帧 `caret_visible` 的定案）。
+6. **语义定案（2026-11-25，操作人结论）**：`caret_visible(box)` = **单帧**在框内看到可信的竖线（1–4 px 宽、竖跨 ≥55% 高度、与框均值差 ≥25 灰度）即为"可输入"的正向证据；**看不到返回 `unknown`，不是"没有焦点"**（光标会闪，单帧可能落在灭相）。代码与单测以这一条为准。
+   - 早期设想的 `caret_in_box`（时间窗内闪烁 ≥2 次）**不实现**：它把一次 40 ms 的读取变成 100 ms 的等待，而"看到光标"本身已经回答了问题；需要更严格的焦点确认时，用"连续两次 `caret_visible` 均为 true"即可，无需新增原语。
+   - 真机证据：Spotlight 与微信输入框各 3 个周期、宽 1–3 px；主屏/信息列表/京东内嵌页 0 误报（§7.1 第 5b 条）。
 7. **误报抽样（4 s 窗口）**：主屏（无输入框）`static_line` 0 翻转；信息列表（文字密集）`static_line` 0 翻转；同一列表在**指针持续移动**时仍 `static_line` 0 翻转。当前 2 个非输入界面 0 误报，样本仍小；动画类界面（加载指示/视频）待测。
 8. **A6 阻塞**：跨 App 字段未测完——用固件绝对指针点「设置」图标（归一化 826,256）实际打开了「信息」，偏差约 25 px（更早一次点「搜索」胶囊也偏）。路线：① 先 `artemis ios-calibrate` 重标定；② 或不再手工点图标，改用 agent 的 `manage_app` 启动 App，再用 smoke 的 tap 路径聚焦字段。
 

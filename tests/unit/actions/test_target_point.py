@@ -1,0 +1,112 @@
+# Copyright 2026 Google LLC
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+"""One rectangle, one point (ADR-021 A1): the grounding box decides where a click goes."""
+
+from __future__ import annotations
+
+import asyncio
+from types import SimpleNamespace
+
+from artemis.actions.target_point import (
+    ENV_CENTRE,
+    box_in_grid,
+    centre_enabled,
+    centre_in_grid,
+    validated_box,
+)
+
+#: The JD search bar the GroundingPI service boxed on 2026-11-24 (450x973 frame).
+JD_BOX = (0.129, 0.092, 0.313, 0.112)
+
+
+def test_a_measured_box_becomes_the_click_centre():
+    box = validated_box(JD_BOX)
+
+    assert box is not None
+    assert centre_in_grid(box) == [221, 102]
+    assert box_in_grid(box) == [129, 92, 313, 112]
+
+
+def test_a_box_covering_the_whole_screen_is_not_a_control():
+    assert validated_box((0.0, 0.0, 1.0, 1.0)) is None
+
+
+def test_a_sliver_is_not_a_text_field():
+    assert validated_box((0.10, 0.10, 0.12, 0.90)) is None, "aspect 0.025"
+
+
+def test_an_inverted_or_out_of_frame_box_is_rejected():
+    assert validated_box((0.40, 0.10, 0.20, 0.20)) is None
+    assert validated_box((0.10, 0.10, 1.20, 0.20)) is None
+    assert validated_box(None) is None
+
+
+def test_the_centre_can_be_switched_off_for_rollback():
+    assert centre_enabled({}) is True
+    assert centre_enabled({ENV_CENTRE: "0"}) is False
+
+
+def test_the_action_record_carries_the_box_and_its_centre(monkeypatch):
+    """The executor keeps one point and one rectangle, not three numbers."""
+
+    from artemis.actions.device_actions import DeviceActionService
+
+    class _Locator:
+        last_elapsed_ms = 12.0
+        last_box = JD_BOX
+
+        def locate(self, _image, _description):
+            return (0.25, 0.10)  # the service's own point, deliberately off-centre
+
+    from artemis.core.capabilities import (
+        CapabilityDeclaration,
+        CapabilityId,
+        CapabilityManifest,
+    )
+    from artemis.core.platform_extension import PlatformExtension
+
+    extension = PlatformExtension(
+        extension_id="test.grounding",
+        platform_family="test",
+        capabilities=CapabilityManifest(
+            adapter_id="test.grounding",
+            adapter_version="1",
+            declarations=(CapabilityDeclaration(CapabilityId.GROUNDING_LOCATE),),
+        ),
+        grounding=_Locator(),
+    )
+    ctx = SimpleNamespace(
+        device_session=SimpleNamespace(adapter_state={"platform_extension": extension})
+    )
+    service = DeviceActionService(ctx, port=object())
+    state = SimpleNamespace(latest_screenshot="x.jpg")
+
+    monkeypatch.setattr("pathlib.Path.read_bytes", lambda self: b"frame")
+    monkeypatch.delenv(ENV_CENTRE, raising=False)
+
+    args, record = asyncio.run(
+        service._locate_coordinate_target(
+            "click",
+            {"target": [500, 500], "target_description": "京东顶部搜索输入框"},
+            state,
+        )
+    )
+
+    assert record is not None
+    assert record["point"] == [221, 102], "the click goes to the box centre"
+    assert record["point_source"] == "box_centre"
+    assert record["box"] == [129, 92, 313, 112]
+    assert args["target"] == [221, 102]
+    assert args["target_box"] == [129, 92, 313, 112], "assertions crop the same rectangle"

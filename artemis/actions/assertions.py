@@ -59,6 +59,12 @@ Box = tuple[int, int, int, int]
 
 KINDS = ("region_changed", "text_appeared", "overlay_absent", "foreground_is", "caret_visible")
 
+#: How a payload may appear in a field. ``contains`` is absent on purpose.
+MATCH_MODES = ("full", "suffix")
+#: OCR noise after the payload ("AirPodsProx" for "AirPods Pro", the clear button read as
+#: a letter). Anything longer is a different word, not noise.
+OCR_TAIL_TOLERANCE = 2
+
 #: A pixel differs when its grey level moves by more than this (JPEG noise floor).
 DIFF_THRESHOLD = 15
 #: Default share of pixels that must change for ``region_changed`` to pass.
@@ -85,6 +91,11 @@ class Assertion:
     kind: str
     box: Box | None = None
     text: str = ""
+    #: How ``text`` must appear in the field: ``full`` (the field holds exactly the
+    #: payload — a cleared field) or ``suffix`` (the field ends with it — an append).
+    #: There is deliberately no "contains": a substring hit is what lets
+    #: ``AirPods Pro Max`` pass for ``AirPods Pro`` (ADR-021 A4).
+    match: str = "suffix"
     min_changed: float = DEFAULT_MIN_CHANGED
     app_family: str = ""
     timeout_ms: int = 0
@@ -104,6 +115,8 @@ class Assertion:
             object.__setattr__(self, "box", (left, top, right, bottom))
         if kind in ("region_changed", "text_appeared", "overlay_absent", "caret_visible") and self.box is None:
             raise ValueError(f"{kind} needs a box")
+        if self.match not in MATCH_MODES:
+            raise ValueError(f"unknown match mode {self.match!r}; use one of {MATCH_MODES}")
 
 
 @dataclass(frozen=True)
@@ -204,11 +217,39 @@ def _text_appeared(
     # OCR splits and drops spaces freely ("AirPodsProx" for "AirPods Pro"): compare on a
     # space-free, lower-cased form or every multi-word payload reads as "did not land"
     # (measured 2026-11-25 on the JD field).
-    found = bool(wanted) and wanted in _squash(text)
+    squashed = _squash(text)
+
+    def _tail_is_noise(tail: str) -> bool:
+        """Whether what follows the payload is chrome/OCR noise rather than a longer word.
+
+        ``AirPods Pro Max`` must not pass for ``AirPods Pro`` (the following ASCII word is
+        "max", three letters), while UI chrome after the field ("已输入") or a single
+        mis-read glyph ("AirPodsProx") must not fail it.
+        """
+
+        prefix = ""
+        for character in tail:
+            if character.isascii() and character.isalnum():
+                prefix += character
+            else:
+                break
+        return len(prefix) <= OCR_TAIL_TOLERANCE
+
+    if not wanted:
+        found = False
+    elif assertion.match == "full":
+        found = squashed == wanted or (
+            squashed.startswith(wanted) and _tail_is_noise(squashed[len(wanted):])
+        )
+    else:
+        # Append mode: the field may hold a prefix, but never a longer word
+        # ("AirPods Pro Max" must not pass for "AirPods Pro"; an OCR artefact may).
+        index = squashed.rfind(wanted)
+        found = index >= 0 and _tail_is_noise(squashed[index + len(wanted):])
     return AssertionResult(
         assertion.kind,
         found,
-        {"ocr_text": text[:120], "wanted": wanted[:60]},
+        {"ocr_text": text[:120], "wanted": wanted[:60], "match": assertion.match},
     )
 
 
@@ -385,8 +426,31 @@ def _point_box(target: Sequence[int] | None, *, half: int = 80) -> Box | None:
     return (max(0, x - half), max(0, y - half), min(1000, x + half), min(1000, y + half))
 
 
+def _resolve_box(target_box: Any) -> Box | None:
+    """A grounding box, when the action carries a valid one."""
+
+    if not target_box or len(target_box) < 4:
+        return None
+    try:
+        left, top, right, bottom = (int(value) for value in target_box[:4])
+    except (TypeError, ValueError):
+        return None
+    if right <= left or bottom <= top:
+        return None
+    return (max(0, left), max(0, top), min(1000, right), min(1000, bottom))
+
+
 def infer_assertions(action_item: dict[str, Any]) -> list[Assertion]:
-    """The assertions a recorded action owes, inferred from the action itself."""
+    """The assertions a recorded action owes, inferred from the action itself.
+
+    Text assertions read the **grounding box** when the action carries one, and fall back
+    to a full-width band at the target's height otherwise (a 160 px square around the
+    model's point missed the text on both JD and WeChat, 2026-11-24). The match mode
+    follows the same split: with a box the crop *is* the field, so a cleared field must
+    hold exactly the payload (``full``); without one the band carries UI chrome, so only
+    the tail can be trusted (``suffix``) — and ``contains`` is never used, because a
+    substring hit is what lets ``AirPods Pro Max`` pass for ``AirPods Pro``.
+    """
 
     name = str(action_item.get("action") or action_item.get("name") or "").strip()
     rule = ASSERTION_RULES.get(name)
@@ -401,19 +465,23 @@ def infer_assertions(action_item: dict[str, Any]) -> list[Assertion]:
         box = _point_box(target)
         if box is None:
             return []
-    # Typed text and the caret both live anywhere along the field's row, and the model's
-    # point is not the field's rectangle: read a full-width band at the target's height
-    # (2026-11-24: a 160 px square missed the text on both JD and WeChat).
-    y = int((target or [500, 500])[1]) if len(target or []) >= 2 else 500
+    typed_box = _resolve_box(action_item.get("target_box"))
+    y = int(target[1]) if isinstance(target, (list, tuple)) and len(target) >= 2 else 500
     band: Box = (0, max(0, y - 60), 1000, min(1000, y + 60))
+    region = typed_box or band
+    cleared = bool(action_item.get("clear_exist", True))
+    match = "full" if (typed_box is not None and cleared) else "suffix"
+
     assertions: list[Assertion] = []
     for kind in rule.post:
         if kind == "text_appeared":
             if not text:
                 continue
-            assertions.append(Assertion(kind, box=band, text=text.split("\n")[0][:40]))
+            assertions.append(
+                Assertion(kind, box=region, text=text.split("\n")[0][:40], match=match)
+            )
         elif kind == "caret_visible":
-            assertions.append(Assertion(kind, box=band))
+            assertions.append(Assertion(kind, box=region))
         else:
             assertions.append(Assertion(kind, box=box))
     return assertions

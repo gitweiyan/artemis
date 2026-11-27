@@ -237,3 +237,72 @@ def test_ocr_spacing_does_not_decide_the_verdict():
     )
 
     assert result.ok is True
+
+
+def test_a_longer_word_does_not_count_as_the_payload():
+    """ADR-021 A4: `AirPods Pro Max` must not pass for `AirPods Pro`."""
+
+    result = evaluate(
+        Assertion("text_appeared", box=BOX, text="AirPods Pro", match="full"),
+        after=_png(),
+        ocr=lambda image: "AirPods Pro Max",
+    )
+
+    assert result.ok is False
+
+
+def test_a_cleared_field_must_hold_exactly_the_payload():
+    exact = evaluate(
+        Assertion("text_appeared", box=BOX, text="AirPods Pro", match="full"),
+        after=_png(),
+        ocr=lambda image: "AirPods Pro",
+    )
+    stale = evaluate(
+        Assertion("text_appeared", box=BOX, text="AirPods Pro", match="full"),
+        after=_png(),
+        ocr=lambda image: "旧查询 AirPods Pro",
+    )
+
+    assert exact.ok is True
+    assert stale.ok is False, "a cleared field holding a prefix means the clear failed"
+
+
+def test_append_mode_accepts_a_prefix_and_rejects_a_longer_tail():
+    appended = evaluate(
+        Assertion("text_appeared", box=BOX, text="AirPods Pro"),
+        after=_png(),
+        ocr=lambda image: "已选 红色 AirPods Pro",
+    )
+    extended = evaluate(
+        Assertion("text_appeared", box=BOX, text="AirPods Pro"),
+        after=_png(),
+        ocr=lambda image: "已选 AirPods Pro Max",
+    )
+
+    assert appended.ok is True
+    assert extended.ok is False
+
+
+def test_grounding_box_replaces_the_band_and_switches_to_full_match():
+    assertions = infer_assertions(
+        {
+            "action": "input_text",
+            "normalized_coordinates": [438, 105],
+            "target_box": [120, 88, 320, 118],
+            "text": "AirPods",
+        }
+    )
+
+    text_assertion = assertions[-1]
+    assert text_assertion.box == (120, 88, 320, 118)
+    assert text_assertion.match == "full"
+
+
+def test_without_a_box_the_band_is_used_and_only_the_tail_is_trusted():
+    assertions = infer_assertions(
+        {"action": "input_text", "normalized_coordinates": [438, 105], "text": "AirPods"}
+    )
+
+    text_assertion = assertions[-1]
+    assert text_assertion.box == (0, 45, 1000, 165)
+    assert text_assertion.match == "suffix"

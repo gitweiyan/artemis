@@ -49,6 +49,7 @@ from artemis.actions.specs import exception_prefix
 from artemis.mcp.action_session_impl import ActionSession, get_action_session
 from artemis.core.action_types import ActionCode, ActionResult
 from artemis.mcp.actuators.factory import build_actuator
+from artemis.actions.target_point import box_in_grid, centre_enabled, centre_in_grid, validated_box
 from artemis.actions.normalization import normalize_coordinate_target
 from artemis.actions.results import ToolExecutionResult
 from artemis.tools.history import HISTORY_TOOL_NAMES, history_tool_by_name
@@ -360,9 +361,22 @@ class McpActionExecutor:
             "point": located,
             "elapsed_ms": round(getattr(locator, "last_elapsed_ms", 0.0)),
         }
+        # ADR-021 A1: when the service can say *what* the target is, the click, the
+        # pre-check and the assertion all use that rectangle instead of three different
+        # numbers. The box is validated (area/aspect) before it is trusted.
+        box = validated_box(getattr(locator, "last_box", None))
+        if box is not None:
+            record["box"] = box_in_grid(box)
+            if centre_enabled():
+                located = centre_in_grid(box)
+                record["point"] = located
+                record["point_source"] = "box_centre"
         if located != original:
             record["model_point"] = original
-            return {**args, "target": located}, record
+            updated = {**args, "target": located}
+            if box is not None:
+                updated["target_box"] = record["box"]
+            return updated, record
         return args, record
 
     # --- Argument translation --------------------------------------------------------

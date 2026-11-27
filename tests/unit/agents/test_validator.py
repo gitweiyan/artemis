@@ -21,7 +21,10 @@ action's ``(ok, message)``, ``screenshot`` feeds the polling loop, and ``hierarc
 feeds the safety-net XML validation.
 """
 
+import asyncio
 import json
+import time
+import uuid
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, Mock, patch
 
@@ -1139,3 +1142,74 @@ async def test_a_burst_runs_to_completion_when_the_frontmost_app_is_stable(
     report = result["last_execution_result"]
     assert report["burst_aborted"] is None
     assert len(mock_mcp.calls_for("click")) == 2
+
+
+# --- ADR-021 A6: the shadow layer only judges frames it can trust --------------------
+
+
+def test_the_shadow_layer_drops_a_frame_from_before_the_action(tmp_path, monkeypatch):
+    from artemis.agents.validator.execution_loop import _shadow_frame
+
+    monkeypatch.setenv("ARTEMIS_SHADOW_ASSERTIONS", "1")
+    image = tmp_path / "old.jpg"
+    image.write_bytes(b"stale")
+    state = SimpleNamespace(latest_screenshot=str(image))
+
+    assert _shadow_frame(state, since=image.stat().st_mtime + 30) is None
+
+
+def test_the_shadow_layer_accepts_this_actions_own_frame(tmp_path, monkeypatch):
+    from artemis.agents.validator.execution_loop import _shadow_frame
+
+    monkeypatch.setenv("ARTEMIS_SHADOW_ASSERTIONS", "1")
+    image = tmp_path / "fresh.jpg"
+    image.write_bytes(b"fresh")
+    state = SimpleNamespace(latest_screenshot=str(image))
+
+    assert _shadow_frame(state, since=image.stat().st_mtime - 1) is not None
+
+
+def test_a_refused_action_records_no_shadow_verdict(monkeypatch):
+    """A precondition refusal never reached the device: its frame proves nothing."""
+
+    from unittest.mock import patch
+
+    from artemis.agents.validator.execution_loop import _ActionOutcome, _record_action_end
+
+    monkeypatch.setenv("ARTEMIS_SHADOW_ASSERTIONS", "1")
+    recorded: list[dict] = []
+
+    class _Engine:
+        def get_relative_time(self, _now):
+            return "1.0s"
+
+        def record_trace(self, **kwargs):
+            recorded.append(kwargs.get("payload") or {})
+
+    ctx = SimpleNamespace(data_engine=_Engine(), device_session=None)
+    outcome = _ActionOutcome(
+        action_item={"action": "tap", "normalized_coordinates": [105, 205]},
+        success=False,
+        error_msg="Pre-execution validation failed: red dot is not on it",
+        intercepted=True,
+    )
+
+    with (
+        patch("artemis.agents.validator.execution_loop._action_evidence", return_value={}),
+        patch("artemis.agents.validator.execution_loop._record_action_telemetry"),
+    ):
+        _record_action_end(
+            ctx,
+            "step-1",
+            "tap",
+            outcome,
+            None,
+            None,
+            "trace-1",
+            time.time(),
+            burst=False,
+        )
+
+    assert recorded, "the action record must still be written"
+    assert recorded[0]["shadow_skipped"] == "precondition_refused"
+    assert "assertions_shadow" not in recorded[0]

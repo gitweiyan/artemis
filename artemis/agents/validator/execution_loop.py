@@ -266,8 +266,18 @@ async def _verify_after(
         outcome.error_category = incident_category(decision.incident)
 
 
-def _shadow_frame(state: Any) -> str | None:
-    """The post frame the executor already wrote (``state.latest_screenshot``)."""
+#: How far a frame's mtime may precede the action that claims it (filesystem slack).
+SHADOW_FRAME_SLACK_S = 1.0
+
+
+def _shadow_frame(state: Any, since: float | None = None) -> str | None:
+    """The post frame the executor already wrote (``state.latest_screenshot``).
+
+    Provenance matters more than convenience (ADR-021 A6): ``latest_screenshot`` is a
+    single slot, so it may still hold the frame from *before* this action, or one a later
+    step already replaced. A frame older than the action that is judging it is not
+    evidence, and is dropped rather than credited.
+    """
 
     try:
         from artemis.actions.shadow import enabled as shadow_enabled
@@ -280,7 +290,14 @@ def _shadow_frame(state: Any) -> str | None:
     if not path:
         return None
     try:
-        return base64.b64encode(Path(path).read_bytes()).decode()
+        file = Path(path)
+        if since is not None and file.stat().st_mtime < since - SHADOW_FRAME_SLACK_S:
+            logger.debug(
+                f"Shadow: dropping stale post frame {file.name}"
+                f" ({since - file.stat().st_mtime:.1f}s older than the action)"
+            )
+            return None
+        return base64.b64encode(file.read_bytes()).decode()
     except (OSError, ValueError, TypeError):
         return None
 
@@ -300,6 +317,7 @@ async def _process_action(
     # How stale is the screen this action was planned from? Recorded before the
     # safety net so a target that vanished during the window still leaves data (I5).
     observation_clock.note_dispatch_skew(getattr(node, "ctx", None))
+    started_at = time.time()
     outcome = _ActionOutcome(action_item=action_item, pre_screenshot_b64=pre_screenshot_b64)
     attempts_log = []
 
@@ -343,7 +361,7 @@ async def _process_action(
             await _verify_after(node, session, outcome, pre_screenshot_b64, action_item)
 
     if outcome.shadow_after_b64 is None:
-        outcome.shadow_after_b64 = _shadow_frame(state)
+        outcome.shadow_after_b64 = _shadow_frame(state, since=started_at)
 
     if not outcome.success:
         degradations.record(
@@ -571,15 +589,22 @@ def _record_action_end(
         }
         # ADR-021 A5: what the step promised, recorded next to what happened. Verdicts
         # never touch ``success`` — phase B is what earns the right to act on them.
-        shadow = shadow_verdicts(
-            outcome.action_item,
-            before=_frame_bytes(outcome.pre_screenshot_b64),
-            after=_frame_bytes(outcome.shadow_after_b64)
-            or _frame_bytes(outcome.post_screenshot_b64)
-            or _stored_frame(ctx, post_image_name),
-        )
-        if shadow is not None:
-            payload["assertions_shadow"] = shadow
+        if outcome.intercepted:
+            # A refused action never reached the device: its "post" frame is whatever the
+            # screen did on its own, so an assertion here would fabricate a result
+            # (ADR-021 A6). Refusals are their own escalation source in phase B.
+            payload["shadow_skipped"] = "precondition_refused"
+        else:
+            shadow = shadow_verdicts(
+                outcome.action_item,
+                # The failure screenshot is this action's own; ``shadow_after_b64`` comes
+                # from the shared slot and is only trusted after the freshness check.
+                before=_frame_bytes(outcome.pre_screenshot_b64),
+                after=_frame_bytes(outcome.post_screenshot_b64)
+                or _frame_bytes(outcome.shadow_after_b64),
+            )
+            if shadow is not None:
+                payload["assertions_shadow"] = shadow
         ctx.data_engine.record_trace(
             type="action",
             name=action_name,

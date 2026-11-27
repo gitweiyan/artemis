@@ -126,6 +126,9 @@ class LocateAnythingDetector:
         #: Why the last call returned None (``timeout``, ``connection refused``, ...).
         self.last_error: str | None = None
         self.last_elapsed_ms: float = 0.0
+        #: Normalized (0..1) box from the last successful answer, when the service gave
+        #: one (ADR-021 A1). ``None`` means "the locator could only say where, not what".
+        self.last_box: tuple[float, float, float, float] | None = None
 
     def warm_up(self) -> bool:
         """Pay the model load now, in this thread; never raises and never counts as a failure.
@@ -183,6 +186,14 @@ class LocateAnythingDetector:
             )
             with urllib.request.urlopen(request, timeout=self.timeout_s) as response:
                 data = json.loads(response.read())
+            raw_box = data.get("box_norm")
+            if isinstance(raw_box, (list, tuple)) and len(raw_box) == 4:
+                try:
+                    self.last_box = tuple(float(value) / 1000.0 for value in raw_box)  # type: ignore[assignment]
+                except (TypeError, ValueError):
+                    self.last_box = None
+            else:
+                self.last_box = None
             point = data.get("point_norm")
             if not isinstance(point, (list, tuple)) or len(point) != 2:
                 raise ValueError(f"no point_norm in response: {str(data)[:120]}")
