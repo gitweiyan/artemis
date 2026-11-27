@@ -121,6 +121,7 @@ SEMANTIC_KEYS: frozenset[str] = frozenset(
         "enter",
         "esc",
         "escape",
+        "fullscreen",
         "home",
         "left",
         "menu",

@@ -415,10 +415,15 @@ class AdbActuator:
             if inspect.isawaitable(result):
                 result = await result
             if getattr(result, "accepted", False):
+                # The platform launcher's own note ("went full screen", "already full
+                # screen", "fullscreen skipped (…)") is the only way the Operator can
+                # know whether to press the fullscreen key itself. Dropping it made a
+                # silent skip look like a success.
+                detail = str(getattr(result, "detail", "") or "").strip()
                 return ActionResult.success(
                     "manage_app",
-                    f"Requested {app_name!r} through the platform app launcher;"
-                    " verify the next screen.",
+                    f"Requested {app_name!r} through the platform app launcher"
+                    f"{detail or ''}; verify the next screen.",
                 )
             return ActionResult.failure(
                 "manage_app",

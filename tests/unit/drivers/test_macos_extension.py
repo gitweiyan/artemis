@@ -160,3 +160,121 @@ def test_the_driver_launches_through_the_session_extension():
     assert asyncio.run(driver.launch_app("Finder")) is True
     assert ("key", "spotlight") in control.events
     assert ("type", "Finder") in control.events
+
+
+# --- MC1: a moving window on the desktop must not cost clicks (2026-11-27) -----------
+
+
+def _control():
+    calls: list[str] = []
+
+    class _Control:
+        def press_named_key(self, name):
+            calls.append(f"key:{name}")
+            return 1.0
+
+        def type_text(self, text):
+            calls.append(f"type:{text}")
+            return 1.0
+
+        def _timed(self, command):
+            calls.append(command)
+            return 1.0
+
+    return _Control(), calls
+
+
+def _inspect(apps):
+    """A window.inspect whose frontmost app walks through ``apps`` (None = unknown)."""
+
+    state = {"index": 0}
+
+    class _Inspect:
+        def foreground(self):
+            index = min(state["index"], len(apps) - 1)
+            state["index"] += 1
+            return apps[index]
+
+    return _Inspect()
+
+
+def test_launch_goes_full_screen_once_the_app_is_frontmost(monkeypatch):
+    from artemis.drivers.macos.extension import MacosAppLifecycle
+
+    monkeypatch.delenv("ARTEMIS_MACOS_FULLSCREEN_LAUNCH", raising=False)
+    control, calls = _control()
+    frontmost = SimpleNamespace(name="Google Chrome", app_id="com.google.Chrome", bounds=(0, 0, 800, 900))
+    lifecycle = MacosAppLifecycle(control, window_inspect=_inspect([frontmost]))
+
+    result = lifecycle.launch("Chrome")
+
+    assert result.accepted is True
+    assert "key:ctrl+cmd+f" in calls, "the launched app is full-screened"
+    assert "went full screen" in result.detail
+
+
+def test_launch_does_not_full_screen_the_wrong_app(monkeypatch):
+    """The chord is a toggle: sending it before Chrome is frontmost hits the terminal."""
+
+    from artemis.drivers.macos.extension import MacosAppLifecycle
+
+    monkeypatch.delenv("ARTEMIS_MACOS_FULLSCREEN_LAUNCH", raising=False)
+    control, calls = _control()
+    terminal = SimpleNamespace(name="Terminal", app_id="com.apple.Terminal", bounds=(0, 0, 500, 500))
+    import artemis.drivers.macos.extension as extension
+
+    lifecycle = MacosAppLifecycle(control, window_inspect=_inspect([terminal]))
+    original = extension.FULLSCREEN_SETTLE_S
+    extension.FULLSCREEN_SETTLE_S = 0.05
+    try:
+        result = lifecycle.launch("Chrome")
+    finally:
+        extension.FULLSCREEN_SETTLE_S = original
+
+    assert "key:ctrl+cmd+f" not in calls
+    assert "did not become frontmost" in result.detail
+
+
+def test_an_already_full_screen_app_is_left_alone(monkeypatch):
+    from artemis.drivers.macos.extension import MacosAppLifecycle
+
+    monkeypatch.delenv("ARTEMIS_MACOS_FULLSCREEN_LAUNCH", raising=False)
+    control, calls = _control()
+    chrome = SimpleNamespace(name="Google Chrome", app_id="com.google.Chrome", bounds=(0, 0, 1000, 1000))
+    lifecycle = MacosAppLifecycle(control, window_inspect=_inspect([chrome]))
+
+    result = lifecycle.launch("Chrome")
+
+    assert "key:ctrl+cmd+f" not in calls, "the chord is a toggle; re-sending leaves full screen"
+    assert "already full screen" in result.detail
+
+
+def test_without_window_inspect_the_chord_is_not_sent(monkeypatch):
+    from artemis.drivers.macos.extension import MacosAppLifecycle
+
+    monkeypatch.delenv("ARTEMIS_MACOS_FULLSCREEN_LAUNCH", raising=False)
+    control, calls = _control()
+
+    result = MacosAppLifecycle(control).launch("Chrome")
+
+    assert "key:ctrl+cmd+f" not in calls
+    assert "no window.inspect" in result.detail
+
+
+def test_the_full_screen_launch_can_be_switched_off(monkeypatch):
+    from artemis.drivers.macos.extension import MacosAppLifecycle
+
+    monkeypatch.setenv("ARTEMIS_MACOS_FULLSCREEN_LAUNCH", "0")
+    control, calls = _control()
+    chrome = SimpleNamespace(name="Google Chrome", app_id="com.google.Chrome", bounds=(0, 0, 800, 900))
+
+    MacosAppLifecycle(control, window_inspect=_inspect([chrome])).launch("Chrome")
+
+    assert "key:ctrl+cmd+f" not in calls
+
+
+def test_the_vocabulary_declares_fullscreen():
+    from artemis.core.keyboard import resolve_press_key
+    from artemis.drivers.macos.extension import MACOS_VOCABULARY
+
+    assert resolve_press_key("fullscreen", MACOS_VOCABULARY) == "ctrl+cmd+f"

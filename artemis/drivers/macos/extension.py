@@ -64,6 +64,11 @@ MACOS_VOCABULARY = KeyboardVocabulary(
         KeyBinding("new_tab", chord="cmd+t", scope="app", app_families=frozenset({AppFamily.BROWSER})),
         KeyBinding("new_window", chord="cmd+n", scope="app", app_families=frozenset({AppFamily.BROWSER})),
         KeyBinding("refresh", chord="cmd+r", scope="app", app_families=frozenset({AppFamily.BROWSER})),
+        # "Enter Full Screen" is the same chord in every macOS app, and it is the one
+        # thing that stops a *moving* desktop window from making clicks fail with
+        # screen_changed (MC1, 2026-11-27: a live terminal's elapsed counter cost a tap).
+        # It is a toggle, so the caller must know the window is not already full screen.
+        KeyBinding("fullscreen", chord="ctrl+cmd+f"),
     ),
 )
 
@@ -102,18 +107,73 @@ Rules that save turns:
    every installed source and a checkmark on the active one: read it, and if the state is
    already what the goal asks for, report the answer — do not press Escape and open the
    same menu again to re-confirm. A menu you opened yourself is a one-shot probe.
-10. When the goal is already satisfied, say so and end the turn. Every extra probe costs
+10. `press_key(key="fullscreen")` is Cmd+Ctrl+F (Enter Full Screen). Use it when the app
+   you are driving does not cover the screen: any *other* window still moving (a terminal
+   printing output, a video, a clock) changes the frame between your observation and the
+   click, and the driver then refuses the click as `screen_changed`. `launch_app` already
+   goes full screen for you; this key is for apps you brought forward another way.
+11. When the goal is already satisfied, say so and end the turn. Every extra probe costs
    a full turn (several seconds), and repeating a probe you already answered is the most
    common way a correct run gets stopped by the stagnation guard.""",
 )
 
 
+#: ``ARTEMIS_MACOS_FULLSCREEN_LAUNCH=0`` keeps the historical plain launch.
+ENV_FULLSCREEN_LAUNCH = "ARTEMIS_MACOS_FULLSCREEN_LAUNCH"
+#: The full-screen chord, shared by the vocabulary and the launch path.
+FULLSCREEN_CHORD = "ctrl+cmd+f"
+#: How long to wait for the launched app to become frontmost before full-screening it.
+#: Sending the chord earlier would full-screen whatever was in front (the terminal, in the
+#: 2026-11-27 run) instead of the app we just launched. The wait ends as soon as the app is
+#: frontmost; the budget only matters for a cold start that restores a heavy session.
+FULLSCREEN_SETTLE_S = 4.0
+FULLSCREEN_POLL_S = 0.2
+#: A window covering at least this share of the screen is already full screen; pressing
+#: the (toggle) chord again would leave full screen.
+FULLSCREEN_COVERAGE = 0.98
+
+
+def fullscreen_launch_enabled(env: Any = None) -> bool:
+    import os
+
+    source = os.environ if env is None else env
+    raw = str(source.get(ENV_FULLSCREEN_LAUNCH, "1")).strip().lower()
+    return raw not in {"0", "false", "off", "no"}
+
+
+def _app_matches(app: Any, wanted: str) -> bool:
+    """Whether a frontmost app is the one the agent asked to launch.
+
+    Spotlight accepts a prefix ("Chrom" finds Chrome), and NSWorkspace reports the
+    bundle's name ("Google Chrome"), so neither side contains the other reliably.
+    """
+
+    needle = str(wanted or "").strip().lower()
+    if not needle:
+        return False
+    for field in (getattr(app, "name", ""), getattr(app, "app_id", "")):
+        value = str(field or "").strip().lower()
+        if value and (needle in value or value in needle):
+            return True
+    return False
+
+
+def _already_fullscreen(app: Any) -> bool:
+    bounds = getattr(app, "bounds", None)
+    if not bounds or len(bounds) < 4:
+        return False
+    left, top, right, bottom = (int(value) for value in bounds[:4])
+    area = max(0, right - left) * max(0, bottom - top) / 1_000_000
+    return area >= FULLSCREEN_COVERAGE
+
+
 class MacosAppLifecycle:
     """Launch/quit through the keyboard; the caller verifies the resulting screen."""
 
-    def __init__(self, control, *, capture=None) -> None:
+    def __init__(self, control, *, capture=None, window_inspect=None) -> None:
         self.control = control
         self.capture = capture
+        self.window_inspect = window_inspect
 
     def launch(self, identifier: str) -> AppLifecycleResult:
         name = str(identifier or "").strip()
@@ -129,10 +189,45 @@ class MacosAppLifecycle:
             self.control.press_named_key("enter")
         except (OSError, RuntimeError, ValueError, AttributeError) as exc:
             return AppLifecycleResult(False, f"Spotlight launch failed: {exc}", needs_observation=False)
+        note = self._enter_fullscreen(name) if fullscreen_launch_enabled() else ""
         # Spotlight needs a moment; the caller must look at the next frame anyway.
         return AppLifecycleResult(
-            True, f"Spotlight launch requested for {name!r}", needs_observation=True
+            True, f"Spotlight launch requested for {name!r}{note}", needs_observation=True
         )
+
+    def _enter_fullscreen(self, name: str) -> str:
+        """Full-screens the launched app, so the captured desktop holds only that app.
+
+        A single moving window anywhere on the desktop changes the frame between the
+        observation and the click, and the driver then refuses the click as
+        ``screen_changed``. Full screen removes every other window from the picture.
+        """
+
+        import time
+
+        inspect = self.window_inspect
+        if inspect is None:
+            # No way to tell which app is frontmost: the chord could full-screen the
+            # wrong window, so it is not sent.
+            return "; fullscreen skipped (no window.inspect on this rig)"
+        deadline = time.monotonic() + FULLSCREEN_SETTLE_S
+        app = None
+        while time.monotonic() < deadline:
+            app = inspect.foreground()
+            if app is not None and _app_matches(app, name):
+                break
+            time.sleep(FULLSCREEN_POLL_S)
+        else:
+            app = None
+        if app is None:
+            return f"; fullscreen skipped ({name!r} did not become frontmost)"
+        if _already_fullscreen(app):
+            return "; already full screen"
+        try:
+            self.control.press_named_key(FULLSCREEN_CHORD)
+        except (OSError, RuntimeError, ValueError, AttributeError) as exc:
+            return f"; fullscreen failed: {exc}"
+        return "; went full screen (Cmd+Ctrl+F)"
 
     def stop(self, identifier: str | None = None) -> AppLifecycleResult:
         try:
@@ -215,7 +310,9 @@ class MacosPlatformExtension(PlatformExtension):
             extension_id=MACOS_EXTENSION_ID,
             platform_family="macos",
             capabilities=capabilities,
-            app_lifecycle=MacosAppLifecycle(control, capture=capture),
+            app_lifecycle=MacosAppLifecycle(
+                control, capture=capture, window_inspect=window_inspect
+            ),
             navigation=MacosNavigation(control),
             text_input=MacosTextInput(),
             grounding=locator,

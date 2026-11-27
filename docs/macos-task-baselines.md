@@ -38,6 +38,7 @@ uv run artemis run --platform macos --profile pro --test-name "M1-taobao" \
 | ID | goal | profile | trace | 结果 | 步数 / 墙钟 | 备注 |
 |---|---|---|---|---|---|---|
 | **M1** | `在浏览器中打开淘宝（taobao.com），搜索「AirPods Pro」，读取搜索结果第一屏第一个商品的价格，并在最终回答里报告` | pro | `M1-taobao_PASS_2026-11-27T16-57-13` | ✅ PASS | **7 / 167.6 s** | 答案：**天猫 Apple/苹果 AirPods Pro 3（Apple Store 官方旗舰店）¥1899**；`action_failed=2`；LLM 57 次；grounding 3 次（1.42–1.92 s） |
+| **M3（坏样例）** | `打开 Chrome，访问 example.com，把页面上的标题文字记录到笔记 m3_title 并报告` | pro | `M3-title_PASS_2026-11-27T17-26-05` | ⚠️ 判 PASS 但**目标未达成** | **81 / 1138.6 s** | example.com 在本机被封（`ERR_CONNECTION_CLOSED`，6 个代理同样失败），最终读的是 `web.archive.org` 快照；`action_failed=12`（11 次 tap `no_effect`）；LLM 417 次。复盘见 [`reports/复盘-20261127-macOS-M3标题抓取.html`](../reports/复盘-20261127-macOS-M3标题抓取.html)、台账 §19 |
 
 ### M1 的执行路径（真正发生了什么）
 
@@ -77,11 +78,19 @@ shadow 9 条（ok 6、FAIL 2、unknown 1）**。
 
 ## 4. macOS 专属故障（与 iOS 的 C 系列分开编号）
 
-### MC1 · 自己占屏导致 `screen_changed`
+### MC1 · 自己占屏导致 `screen_changed` —— 已修（2026-11-27）
 
-- 终端窗口在前台、`Elapsed` 计数每秒刷新 → 点击瞬间画面变化 → 驱动拒绝（`screen_changed`）。
-- 结论：**跑 macOS 任务时不要在目标桌面里留会动的窗口**（终端、播放器、时钟秒针）。
-  这条不是 bug，是这套机台的物理属性；写进 checklist 比改代码更合适。
+- 现象：终端窗口在前台、`Elapsed` 计数每秒刷新 → 点击瞬间画面变化 → 驱动拒绝（`screen_changed`），
+  M1 的第 2 步（点 Dock 里的 Chrome）就是这样废掉的。
+- 修法：**启动即全屏**。语义键 `fullscreen`（`ctrl+cmd+f`）进 `MACOS_VOCABULARY`；
+  `MacosAppLifecycle.launch()` 在 App 真正成为前台后自动发一次该 chord
+  （`ARTEMIS_MACOS_FULLSCREEN_LAUNCH=0` 可关闭）。
+- 两个必须守住的细节：
+  1. **chord 是 toggle**，所以只有在 `window.inspect` 说"前台就是刚启动的那个 App **且** 还没铺满屏"时才发；
+     已经全屏就跳过（否则会把全屏退出）。
+  2. **发早了会全屏到错的窗口**（终端）。所以按 200 ms 轮询前台，最多等 4 s，等不到就跳过并在
+     `manage_app` 的结果里写明 `fullscreen skipped (…)`。
+- 残余：仍不要在目标桌面里放会动的窗口；全屏只是把"其它窗口"移出画面，目标 App 自己动（视频/转圈）依旧会触发 `screen_changed`。
 
 ### MC2 · 已经聚焦的输入框，焦点 tap 被判 `no_effect`
 
@@ -91,14 +100,20 @@ shadow 9 条（ok 6、FAIL 2、unknown 1）**。
   `text_appeared=false`（OCR 读到 `CS5265`，即字段内容未变）。
 - **这是 ADR-021 D6（caret_visible 单帧即正向证据）的第一个真实消费场景**：
   一次"无变化"的聚焦 tap，如果框内有可信光标，应当按**已聚焦**接受，而不是判失败。
-  当前代码还没有这个判断——列入改进项。
+- **量化（M3 轮）**：12 次 `action_failed` 里 **11 次是 tap 的 `no_effect`**（地址栏 16 次、重新加载按钮、
+  下拉建议项、终端提示符），是 macOS 上最大的一类**假失败**。台账 §19 I1。
 
 ### MC3 · 任务完成后进程以 `RuntimeError: generator didn't stop after athrow()` 退出
 
 - `status.json` 是 `completed`，最终答案与笔记都已落盘，trace 也已生成；
 - 崩溃发生在收尾的后台 LLM 调用（`httpcore` 连接池）中，属于**退出期噪声**，
   不影响任务结果，但会让命令行返回非零。
-- 待查：收尾阶段不该再有 LLM 调用；至少应把这类异常降级为 warning。
+- **原因已定位**：收尾时仍有一个后台 LLM 调用在飞——`ctx.planner_task`（Task Plan Reviewer，写 `task_plan`
+  后触发的"轻量后台复核"）。它由 `artemis/graph/graph.py:747` 用 `asyncio.create_task` 启动，只在**下一轮**
+  开头被 `await`（`graph.py:193-197`）；最后一轮写完计划后 run 就结束了，没有地方 cancel/await 它，
+  CLI 只等 data_engine 的线程。HTTP 客户端先被关闭 → httpcore 的流式迭代器收到 `athrow()` →
+  `RuntimeError: generator didn't stop after athrow()`。
+- 修法（未实施）：run 结束时 `cancel()` + `await` 该 task（吞 `CancelledError`）；或收尾阶段不再排 review。
 
 ## 5. 待建立的用例（下一批）
 
