@@ -36,6 +36,16 @@ class ActionService:
     def action_tool_names(self) -> frozenset[str]:
         return self.port.action_tool_names
 
+    async def resolve_target(self, action_item: dict[str, Any], state: Any) -> dict[str, Any] | None:
+        """Locate a described target before dispatch so the pre-check judges that point.
+
+        ADR-021 A1: one target, one point. Returns ``None`` when the action carries no
+        described target, the platform cannot locate, or the locate failed — every such
+        case keeps the historical behaviour.
+        """
+
+        return await self._device_service.resolve_target(action_item, state)
+
     async def execute(
         self,
         name: str,

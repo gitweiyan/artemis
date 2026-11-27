@@ -1,6 +1,6 @@
 # ADR-021: 运行时四档模型（T0 反射 / T1 快控 / T2 定位传感器 / T3 慢脑）与升级契约
 
-- **Status:** Proposed（未批准前不得合入改变公共契约的实现；本文第 7 节列出需要批准的具体项）
+- **Status:** **Proposed，D3 + D6 已部分批准（2026-11-26）**——只解锁“拒绝即升级的判据”与 `caret_visible` 单帧语义两项；D1/D2/D4/D5/D7/D8/D9 仍未批准，Chunk 运行时、`ObservationPort.deltas`、抢占、recovery 目录不得开始实现
 - **Date:** 2026-11-24
 - **Owners:** ARTEMIS architecture maintainers
 - **Blocks:** Action Chunk 协议；可判定断言原语；按步路由（快/慢）；守卫与预算的实时可见性
@@ -251,14 +251,18 @@ B 类**必须重新校验**：11-19 事故的本质就是“画面已变、剩�
 
 ## 7. Residual risks / 待批准项
 
+**部分批准记录（2026-11-26）**：批准范围严格限定为 D3（升级作为编排判据，不进 receipt 状态机）与
+D6（`caret_visible` 单帧即正向证据）。其余项保持 Proposed；实现这两项时不得顺带引入 chunk DTO、
+`deltas`、抢占或 recovery 目录。
+
 | # | 事项 | 说明 |
 |---|---|---|
 | D1 | **ActionChunk / Assertion 进入公共 DTO** | 需要本 ADR 转为 Accepted |
 | D2 | **ObservationPort 增加 `deltas`** | ADR-013 的接口扩展；默认空列表保持兼容 |
-| D3 | **升级条件成为动作语义的一部分** | 与 ADR-004 的 receipt 状态如何共存（建议：断言结果进 receipt 的 evidence，不改状态机） |
+| D3 | **升级条件成为动作语义的一部分** | **Accepted（2026-11-26，最小范围）**：升级只作为**编排层判据**（refusal/断言 verdict → 是否继续派发），写入 action record 的 `escalate` / `escalate_reason`；**不改** ActionReceipt 状态机，**不改** `ActionCode`。落点：`artemis/agents/validator/execution_loop.py`；开关 `ARTEMIS_ESCALATE_ON_REFUSAL` |
 | D4 | **小 VLM 快脑的准入门槛** | 建议写成"必须有一类步骤在 shadow 数据里 ≥30% 稳定失败且确定性信号判不了"，否则不加 |
 | D5 | **六种断言是否够** | 首批实现 `region_changed` / `text_appeared` / `caret_visible` / `foreground_is`；`overlay_absent` 已实现但未接入规则 |
-| D6 | **`caret_visible` → GO（单帧，2026-11-25 定案）** | 采集层已修（9.4 fps、95/95 唯一帧）；Spotlight 搜索框 **3 次闪烁/4 s**（宽 2–3 px，空框与有内容各测一次）。**误报抽样**：主屏 / 信息列表（静止 + 指针移动）各 4 s 均判 `static_line`、0 翻转。判据固定为“**翻转 ≥2 次/2 s**”。**未完成**：跨 App 第二个字段——绝对指针校准偏约 25 px（瞄准「设置」打开了「信息」），需先跑 `ios-calibrate` 或改用 `manage_app` 启动 App |
+| D6 | **`caret_visible` → Accepted（单帧，2026-11-25 定案，2026-11-26 批准）** | 采集层已修（9.4 fps、95/95 唯一帧）；Spotlight 搜索框 **3 次闪烁/4 s**（宽 2–3 px，空框与有内容各测一次）。**误报抽样**：主屏 / 信息列表（静止 + 指针移动）各 4 s 均判 `static_line`、0 翻转。判据固定为“**翻转 ≥2 次/2 s**”。**未完成**：跨 App 第二个字段——绝对指针校准偏约 25 px（瞄准「设置」打开了「信息」），需先跑 `ios-calibrate` 或改用 `manage_app` 启动 App |
 | D7 | **抢占策略三参数**（暂定值，批准时可改）：① 每 chunk 最多插队 **2** 次；② 插队不打断“已完成但断言未判完”的步骤；③ 不可逆动作之后那一步之前不插队 | 三者共同决定抢占是否会引入新的不确定性 |
 | D8 | **抢占触发源依赖 C1** | `deltas` 未落地前，抢占只允许由 T3（重规划）发起；M 侧的确定性触发延后启用 |
 | D9 | **recovery 目录的归属与风险审批** | 建议：目录项入库需一条 `docs/` 记录 + 契约测试；`risky` 项（同意协议／登录／支付）逐条人工批准，且在任务计划里显式授权才可用 |

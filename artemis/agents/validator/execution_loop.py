@@ -38,6 +38,7 @@ are dispatched through the node so existing test patches keep working.
 
 import asyncio
 import base64
+import os
 from pathlib import Path
 from dataclasses import dataclass
 import time
@@ -302,6 +303,86 @@ def _shadow_frame(state: Any, since: float | None = None) -> str | None:
         return None
 
 
+#: ``ARTEMIS_RESOLVE_BEFORE_GATE=0`` keeps the 2026-11 behaviour (gate on the model point).
+ENV_RESOLVE_BEFORE_GATE = "ARTEMIS_RESOLVE_BEFORE_GATE"
+
+
+def resolve_before_gate_enabled(env: dict[str, str] | None = None) -> bool:
+    source = os.environ if env is None else env
+    return str(source.get(ENV_RESOLVE_BEFORE_GATE) or "").strip().lower() not in {
+        "0",
+        "false",
+        "off",
+        "no",
+    }
+
+
+async def _resolve_dispatch_target(node, session, action_item: dict, state: State) -> None:
+    """Replaces the model's point with the located one, in place (ADR-021 A1).
+
+    The pre-check used to validate the model's guess while the executor clicked the
+    locator's answer, so a refusal said "the red dot is not on the target" about a point
+    nobody was going to click. The resolved point, its box and the frame it was measured
+    on are kept on the action item: the gate reads the point, the assertion crops the box,
+    and the executor skips its own locate while the frame is unchanged.
+    """
+
+    if not resolve_before_gate_enabled():
+        return
+    resolver = getattr(session, "resolve_target", None)
+    if resolver is None:
+        return
+    try:
+        resolved = await resolver(action_item, state)
+    except Exception as error:  # noqa: BLE001 - a resolver must never break the action
+        logger.warning(f"Target resolution failed before the safety net: {error}")
+        return
+    if not resolved:
+        return
+    point = resolved.get("target")
+    if not (isinstance(point, (list, tuple)) and len(point) == 2):
+        return
+    action_item["target_resolved"] = resolved
+    if list(point) != list(action_item.get("coordinates") or []):
+        action_item.setdefault("model_coordinates", list(action_item.get("coordinates") or []))
+        action_item["coordinates"] = [int(point[0]), int(point[1])]
+    box = resolved.get("box")
+    if isinstance(box, (list, tuple)) and len(box) == 4:
+        action_item["target_box"] = [int(value) for value in box]
+
+
+def _refusal_ledger(node) -> Any:
+    """The per-node ledger: refusals are counted across steps, not within one."""
+
+    ledger = getattr(node, "_refusal_ledger", None)
+    if ledger is None:
+        from artemis.agents.validator.refusals import RefusalLedger
+
+        ledger = RefusalLedger()
+        node._refusal_ledger = ledger
+    return ledger
+
+
+def _note_refusal(node, action_item: dict) -> None:
+    """Counts a refusal and, at the threshold, tells the Operator to stop repeating it."""
+
+    from artemis.agents.validator.refusals import ESCALATE_TWICE, escalate_enabled
+
+    if not escalate_enabled():
+        return
+    ledger = _refusal_ledger(node)
+    count = ledger.note_refusal(action_item)
+    action_item["refusal_count"] = count
+    if not ledger.should_escalate(count, action_item):
+        return
+    action_item["escalate"] = True
+    action_item["escalate_reason"] = ESCALATE_TWICE
+    logger.warning(
+        f"Same target refused {count} times ({action_item.get('target_description')!r}):"
+        " escalating instead of dispatching it again."
+    )
+
+
 async def _process_action(
     node,
     state: State,
@@ -323,6 +404,10 @@ async def _process_action(
 
     validation_passed = True
     if not burst:
+        # 0. Resolve the described target ONCE, before the safety net, so the point the
+        # gate judges is the point that will be clicked (ADR-021 A1).
+        await _resolve_dispatch_target(node, session, action_item, state)
+
         # 1. Pre-execution validation (Safety Net)
         original_coords = list(action_item.get("coordinates") or [])
         (
@@ -338,6 +423,7 @@ async def _process_action(
             outcome.error_msg = f"Pre-execution validation failed: {validation_error}"
             outcome.error_category = validation_category
             attempts_log.append(outcome.error_msg)
+            _note_refusal(node, action_item)
 
     if validation_passed:
         # 2. Local execution: a vetted action gets a short retry loop, a burst
@@ -358,6 +444,7 @@ async def _process_action(
         if not outcome.success and action_item.get("incident"):
             outcome.error_category = incident_category(action_item["incident"])
         if outcome.success:
+            _refusal_ledger(node).note_success(action_item)
             await _verify_after(node, session, outcome, pre_screenshot_b64, action_item)
 
     if outcome.shadow_after_b64 is None:
@@ -651,6 +738,14 @@ def _incident_evidence(ctx, outcome: _ActionOutcome) -> dict:
     stem_incident = outcome.action_item.get("incident")
     if stem_incident:
         evidence["driver_incident"] = stem_incident
+    # ADR-021 D3: the refusal-to-escalation judgement travels with the incident, so the
+    # Operator reads "stop describing it this way" instead of planning the same click.
+    if outcome.action_item.get("escalate"):
+        evidence["escalate"] = {
+            "reason": outcome.action_item.get("escalate_reason"),
+            "refusals": outcome.action_item.get("refusal_count"),
+            "target_description": outcome.action_item.get("target_description"),
+        }
     metrics = outcome.action_item.get("action_metrics")
     if metrics:
         # Pointer position, error, frame age: what telemetry and a bug report need.

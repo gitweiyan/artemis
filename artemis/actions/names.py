@@ -42,6 +42,14 @@ def _with_description(args: dict[str, Any], action_item: dict[str, Any]) -> dict
     description = str(action_item.get("target_description") or "").strip()
     if description:
         args["target_description"] = description
+    # A target the Validator already located before the pre-check (ADR-021 A1) travels
+    # with the call so the executor does not locate a second, different point.
+    box = action_item.get("target_box")
+    if isinstance(box, (list, tuple)) and len(box) == 4:
+        args["target_box"] = [int(value) for value in box]
+    resolved = action_item.get("target_resolved")
+    if isinstance(resolved, dict) and resolved:
+        args["target_resolved"] = dict(resolved)
     return args
 
 

@@ -322,6 +322,16 @@ class McpActionExecutor:
         """
         if raw_name not in ("click", "long_press", "input_text"):
             return args, None
+        # Same contract as the in-process service: a target the caller already resolved
+        # on this frame is not located a second time (ADR-021 A1).
+        resolved = args.get("target_resolved")
+        if (
+            isinstance(resolved, dict)
+            and resolved
+            and str(resolved.get("frame") or "") == str(getattr(state, "latest_screenshot", "") or "")
+        ):
+            record = resolved.get("locate_anything")
+            return args, dict(record) if isinstance(record, dict) else None
         target = args.get("target") or args.get("coordinates")
         if not (isinstance(target, (list, tuple)) and len(target) == 2):
             return args, None

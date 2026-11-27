@@ -1,0 +1,348 @@
+# Copyright 2026 Google LLC
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+"""The pre-check judges the point that will be clicked (ADR-021 A1)."""
+
+from __future__ import annotations
+
+import asyncio
+from types import SimpleNamespace
+
+from artemis.agents.validator.execution_loop import (
+    ENV_RESOLVE_BEFORE_GATE,
+    _resolve_dispatch_target,
+    resolve_before_gate_enabled,
+)
+
+BOX = [129, 92, 313, 112]
+
+
+def _session(resolved):
+    calls: list[dict] = []
+
+    class _Session:
+        async def resolve_target(self, action_item, state):
+            calls.append(dict(action_item))
+            return resolved
+
+    return _Session(), calls
+
+
+def test_the_gate_and_the_click_share_one_point():
+    item = {"action": "tap", "coordinates": [250, 100], "target_description": "京东搜索框"}
+    session, _ = _session({"target": [221, 102], "box": BOX, "frame": "s.jpg"})
+    state = SimpleNamespace(latest_screenshot="s.jpg")
+
+    asyncio.run(_resolve_dispatch_target(SimpleNamespace(), session, item, state))
+
+    assert item["coordinates"] == [221, 102], "the gate now reads the dispatch point"
+    assert item["target_box"] == BOX, "and the assertion crops the same rectangle"
+    assert item["model_coordinates"] == [250, 100], "the model's guess is kept as evidence"
+    assert item["target_resolved"]["frame"] == "s.jpg"
+
+
+def test_an_unresolvable_target_leaves_the_action_untouched():
+    item = {"action": "tap", "coordinates": [250, 100], "target_description": "京东搜索框"}
+    session, _ = _session(None)
+    state = SimpleNamespace(latest_screenshot="s.jpg")
+
+    asyncio.run(_resolve_dispatch_target(SimpleNamespace(), session, item, state))
+
+    assert item["coordinates"] == [250, 100]
+    assert "target_resolved" not in item
+    assert "model_coordinates" not in item
+
+
+def test_an_already_matching_point_is_not_relabelled_as_a_model_guess():
+    item = {"action": "tap", "coordinates": [221, 102], "target_description": "搜索框"}
+    session, _ = _session({"target": [221, 102], "box": BOX, "frame": "s.jpg"})
+    state = SimpleNamespace(latest_screenshot="s.jpg")
+
+    asyncio.run(_resolve_dispatch_target(SimpleNamespace(), session, item, state))
+
+    assert "model_coordinates" not in item
+
+
+def test_a_failing_resolver_never_breaks_the_action():
+    item = {"action": "tap", "coordinates": [250, 100], "target_description": "搜索框"}
+
+    class _Broken:
+        async def resolve_target(self, *_args, **_kwargs):
+            raise RuntimeError("service down")
+
+    asyncio.run(
+        _resolve_dispatch_target(
+            SimpleNamespace(), _Broken(), item, SimpleNamespace(latest_screenshot="s.jpg")
+        )
+    )
+
+    assert item["coordinates"] == [250, 100]
+
+
+def test_a_session_without_a_resolver_is_left_alone():
+    item = {"action": "tap", "coordinates": [250, 100], "target_description": "搜索框"}
+
+    asyncio.run(
+        _resolve_dispatch_target(
+            SimpleNamespace(), SimpleNamespace(), item, SimpleNamespace(latest_screenshot="s.jpg")
+        )
+    )
+
+    assert item["coordinates"] == [250, 100]
+
+
+def test_the_resolution_can_be_switched_off():
+    item = {"action": "tap", "coordinates": [250, 100], "target_description": "搜索框"}
+    session, calls = _session({"target": [221, 102], "frame": "s.jpg"})
+
+    import os
+
+    previous = os.environ.get(ENV_RESOLVE_BEFORE_GATE)
+    os.environ[ENV_RESOLVE_BEFORE_GATE] = "0"
+    try:
+        asyncio.run(
+            _resolve_dispatch_target(
+                SimpleNamespace(), session, item, SimpleNamespace(latest_screenshot="s.jpg")
+            )
+        )
+    finally:
+        if previous is None:
+            os.environ.pop(ENV_RESOLVE_BEFORE_GATE, None)
+        else:
+            os.environ[ENV_RESOLVE_BEFORE_GATE] = previous
+
+    assert calls == [], "off means the historical gate-on-model-point behaviour"
+    assert item["coordinates"] == [250, 100]
+    assert resolve_before_gate_enabled({ENV_RESOLVE_BEFORE_GATE: "0"}) is False
+
+
+def test_the_executor_does_not_locate_twice_on_the_same_frame(monkeypatch):
+    """A resolved target on an unchanged frame is used as-is: no second grounding call."""
+
+    from artemis.actions.device_actions import DeviceActionService
+
+    located: list[str] = []
+
+    class _Locator:
+        last_elapsed_ms = 5.0
+
+        def locate(self, _image, description):
+            located.append(description)
+            return (0.5, 0.5)
+
+    from artemis.core.capabilities import (
+        CapabilityDeclaration,
+        CapabilityId,
+        CapabilityManifest,
+    )
+    from artemis.core.platform_extension import PlatformExtension
+
+    extension = PlatformExtension(
+        extension_id="test.ground",
+        platform_family="test",
+        capabilities=CapabilityManifest(
+            adapter_id="test.ground",
+            adapter_version="1",
+            declarations=(CapabilityDeclaration(CapabilityId.GROUNDING_LOCATE),),
+        ),
+        grounding=_Locator(),
+    )
+    service = DeviceActionService(
+        SimpleNamespace(
+            device_session=SimpleNamespace(adapter_state={"platform_extension": extension})
+        ),
+        port=object(),
+    )
+    state = SimpleNamespace(latest_screenshot="frame.jpg")
+    monkeypatch.setattr("pathlib.Path.read_bytes", lambda self: b"frame")
+
+    resolved = {
+        "target": [221, 102],
+        "box": BOX,
+        "frame": "frame.jpg",
+        "locate_anything": {"source": "grounding", "point": [221, 102]},
+    }
+    args = {
+        "target": [221, 102],
+        "target_description": "京东搜索框",
+        "target_resolved": resolved,
+    }
+
+    _args, record = asyncio.run(service._locate_coordinate_target("click", args, state))
+
+    assert located == [], "the pre-check already located this target"
+    assert record == {"source": "grounding", "point": [221, 102]}
+
+
+def test_a_stale_frame_forces_a_fresh_locate(monkeypatch):
+    from artemis.actions.device_actions import DeviceActionService
+
+    service = DeviceActionService(SimpleNamespace(device_session=None), port=object())
+    state = SimpleNamespace(latest_screenshot="new.jpg")
+    resolved = {"target": [221, 102], "frame": "old.jpg", "locate_anything": {"point": [1, 2]}}
+    args = {"target": [221, 102], "target_description": "搜索框", "target_resolved": resolved}
+
+    _args, record = asyncio.run(service._locate_coordinate_target("click", args, state))
+
+    assert record is None, "no extension is composed, so the historical no-op applies"
+
+
+def test_process_action_feeds_the_gate_the_resolved_point(monkeypatch):
+    """Wiring proof: remove the resolve call and the gate goes back to the model's guess."""
+
+    from unittest.mock import patch
+
+    from artemis.agents.validator.execution_loop import _process_action
+
+    seen: list[dict] = []
+
+    async def _gate(node, session, action_item, state, pre_b64, original_coords):
+        from artemis.agents.validator.categories import ValidationErrorCategory
+
+        seen.append(
+            {
+                "coordinates": list(action_item.get("coordinates") or []),
+                "original_coords": list(original_coords or []),
+                "box": action_item.get("target_box"),
+            }
+        )
+        return False, ValidationErrorCategory.PIXEL_TARGET_DISAPPEARED, "no red dot"
+
+    class _Node:
+        safety_gate = None
+
+        def __init__(self):
+            self.ctx = SimpleNamespace(data_engine=None)
+
+        async def _exec_action(self, _session, _item, _state):
+            raise AssertionError("a refused action must not be dispatched")
+
+    class _Session:
+        async def resolve_target(self, action_item, state):
+            return {"target": [221, 102], "box": BOX, "frame": "s.jpg"}
+
+    monkeypatch.setenv(ENV_RESOLVE_BEFORE_GATE, "1")
+    item = {"action": "tap", "coordinates": [250, 100], "target_description": "京东搜索框"}
+    state = SimpleNamespace(latest_screenshot="s.jpg", current_step_id=None)
+
+    with patch("artemis.agents.validator.execution_loop._run_precondition_gate", _gate):
+        outcome = asyncio.run(
+            _process_action(_Node(), state, _Session(), item, "tap", "pre", burst=False)
+        )
+
+    assert seen and seen[0]["coordinates"] == [221, 102]
+    assert seen[0]["original_coords"] == [221, 102], "one point, not two"
+    assert seen[0]["box"] == BOX
+    assert outcome.intercepted is True
+
+
+def test_the_second_refusal_of_a_target_escalates_end_to_end(monkeypatch):
+    from unittest.mock import patch
+
+    from artemis.agents.validator.categories import ValidationErrorCategory
+    from artemis.agents.validator.execution_loop import _process_action
+
+    async def _gate(*_args, **_kwargs):
+        return False, ValidationErrorCategory.PIXEL_TARGET_DISAPPEARED, "no red dot"
+
+    class _Node:
+        safety_gate = None
+
+        def __init__(self):
+            self.ctx = SimpleNamespace(data_engine=None)
+
+        async def _exec_action(self, _session, _item, _state):  # pragma: no cover
+            raise AssertionError("refused actions are never dispatched")
+
+    class _Session:
+        async def resolve_target(self, *_args):
+            return None
+
+    monkeypatch.setenv(ENV_RESOLVE_BEFORE_GATE, "1")
+    monkeypatch.setenv("ARTEMIS_ESCALATE_ON_REFUSAL", "1")
+    node = _Node()
+    state = SimpleNamespace(latest_screenshot=None, current_step_id=None)
+
+    with patch("artemis.agents.validator.execution_loop._run_precondition_gate", _gate):
+        first = asyncio.run(
+            _process_action(
+                node,
+                state,
+                _Session(),
+                {"action": "tap", "coordinates": [250, 100], "target_description": "搜索框"},
+                "tap",
+                "pre",
+                burst=False,
+            )
+        )
+        second = asyncio.run(
+            _process_action(
+                node,
+                state,
+                _Session(),
+                {"action": "tap", "coordinates": [250, 100], "target_description": "搜索框"},
+                "tap",
+                "pre",
+                burst=False,
+            )
+        )
+
+    assert "escalate" not in first.action_item, "one refusal is not enough"
+    assert second.action_item["escalate"] is True, "the record the loop keeps carries the flag"
+    assert second.action_item["escalate_reason"] == "precondition_refused_twice"
+
+
+def test_the_record_keeps_both_the_model_point_and_the_resolved_one(monkeypatch):
+    """A refusal is only diagnosable if the trace shows which point the gate judged."""
+
+    from unittest.mock import patch
+
+    from artemis.agents.validator.categories import ValidationErrorCategory
+    from artemis.agents.validator.execution_loop import _process_action
+
+    async def _gate(*_args, **_kwargs):
+        return False, ValidationErrorCategory.PIXEL_TARGET_DISAPPEARED, "no red dot"
+
+    class _Node:
+        safety_gate = None
+
+        def __init__(self):
+            self.ctx = SimpleNamespace(data_engine=None)
+
+        async def _exec_action(self, *_args):  # pragma: no cover
+            raise AssertionError("refused actions are never dispatched")
+
+    class _Session:
+        async def resolve_target(self, *_args):
+            return {"target": [221, 102], "box": BOX, "frame": "s.jpg"}
+
+    monkeypatch.setenv(ENV_RESOLVE_BEFORE_GATE, "1")
+    state = SimpleNamespace(latest_screenshot="s.jpg", current_step_id=None)
+
+    with patch("artemis.agents.validator.execution_loop._run_precondition_gate", _gate):
+        outcome = asyncio.run(
+            _process_action(
+                _Node(),
+                state,
+                _Session(),
+                {"action": "tap", "coordinates": [250, 100], "target_description": "搜索框"},
+                "tap",
+                "pre",
+                burst=False,
+            )
+        )
+
+    assert outcome.action_item["coordinates"] == [221, 102]
+    assert outcome.action_item["model_coordinates"] == [250, 100]
+    assert outcome.action_item["target_box"] == BOX

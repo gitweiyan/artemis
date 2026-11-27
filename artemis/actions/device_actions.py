@@ -361,6 +361,56 @@ class DeviceActionService:
             return res.code is ActionCode.TIMEOUT
         return False
 
+    @staticmethod
+    def _resolution_is_fresh(resolved: dict[str, Any], state: Any) -> bool:
+        """Whether the frame the target was located on is still the current one.
+
+        A point measured on a screen that has since changed is not the point that will be
+        clicked; when it is stale the executor locates again (today's behaviour) and the
+        action record shows it.
+        """
+
+        recorded = resolved.get("frame")
+        current = getattr(state, "latest_screenshot", None)
+        if not recorded or not current:
+            return False
+        return str(recorded) == str(current)
+
+    async def resolve_target(
+        self, action_item: dict[str, Any], state: Any
+    ) -> dict[str, Any] | None:
+        """Locates a described target without dispatching it (ADR-021 A1).
+
+        Returns the point (0..1000 grid), the grounding box and the frame it was measured
+        on, so the caller can hand the pre-check exactly what will be clicked.
+        """
+
+        if not isinstance(action_item, dict):
+            return None
+        args = {
+            "target": action_item.get("normalized_coordinates") or action_item.get("coordinates"),
+            "target_description": action_item.get("target_description"),
+        }
+        located, record = await self._locate_coordinate_target(
+            str(action_item.get("action") or ""), args, state
+        )
+        if not record or record.get("error"):
+            # A failed locate is not a resolution: leave the executor its own attempt.
+            return None
+        point = located.get("target")
+        if not (isinstance(point, (list, tuple)) and len(point) == 2):
+            return None
+        frame = getattr(state, "latest_screenshot", None)
+        resolved: dict[str, Any] = {
+            "target": [int(point[0]), int(point[1])],
+            "frame": str(frame) if frame else None,
+            "locate_anything": dict(record),
+        }
+        box = located.get("target_box")
+        if isinstance(box, (list, tuple)) and len(box) == 4:
+            resolved["box"] = [int(value) for value in box]
+        return resolved
+
     async def _locate_coordinate_target(
         self, raw_name: str, args: dict[str, Any], state: Any
     ) -> tuple[dict[str, Any], dict[str, Any] | None]:
@@ -373,6 +423,13 @@ class DeviceActionService:
         """
         if raw_name not in ("click", "long_press", "input_text"):
             return args, None
+        # The Validator may already have located this target before the pre-check, so
+        # that the pre-check and the dispatch judge one point (ADR-021 A1). Re-locating
+        # here would produce a second, different answer to the same question.
+        resolved = args.get("target_resolved")
+        if isinstance(resolved, dict) and resolved and self._resolution_is_fresh(resolved, state):
+            record = resolved.get("locate_anything")
+            return args, dict(record) if isinstance(record, dict) else None
         target = args.get("target") or args.get("coordinates")
         if not (isinstance(target, (list, tuple)) and len(target) == 2):
             return args, None

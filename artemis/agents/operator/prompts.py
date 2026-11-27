@@ -631,6 +631,19 @@ def render_execution_incident(incident: dict, steps: list) -> str:
             " acting rather than retrying blindly."
         )
 
+    escalation = evidence.get("escalate")
+    if isinstance(escalation, dict) and escalation.get("reason"):
+        refusals = escalation.get("refusals")
+        described = escalation.get("target_description")
+        count = f"{refusals} times " if refusals else "repeatedly "
+        what = f" for `{described}`" if described else ""
+        lines.append(
+            f"Escalated: the safety net has refused{what} {count}the same way. Repeating"
+            " that description will be refused again. Change one of: the target description"
+            " (say what you actually see now), the approach (scroll/shortcut/a different"
+            " control), or stop and report the screen as un-actionable."
+        )
+
     driver_incident = evidence.get("driver_incident")
     if driver_incident:
         lines.append(f"Driver-reported incident code: `{driver_incident}`.")
