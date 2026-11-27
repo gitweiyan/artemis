@@ -343,9 +343,24 @@ async def _resolve_dispatch_target(node, session, action_item: dict, state: Stat
     if not (isinstance(point, (list, tuple)) and len(point) == 2):
         return
     action_item["target_resolved"] = resolved
-    if list(point) != list(action_item.get("coordinates") or []):
+    # Two unit systems live on an action item: ``normalized_coordinates`` (0..1000, what
+    # the model speaks and what the locator answers in) and ``coordinates`` (pixels, what
+    # the safety net crops and what the wire carries). Writing a grid point into the pixel
+    # field is a silent 2400/1000 error — the 2026-11-27 run did exactly that.
+    device = getattr(getattr(node, "ctx", None), "device", None)
+    width = int(getattr(device, "device_width", 1080) or 1080)
+    height = int(getattr(device, "device_height", 2400) or 2400)
+    grid = [int(point[0]), int(point[1])]
+    pixels = [int(round(grid[0] * width / 1000)), int(round(grid[1] * height / 1000))]
+    original_grid = action_item.get("normalized_coordinates")
+    if grid != list(original_grid or []):
+        if isinstance(original_grid, (list, tuple)) and len(original_grid) == 2:
+            action_item.setdefault(
+                "model_normalized_coordinates", [int(original_grid[0]), int(original_grid[1])]
+            )
         action_item.setdefault("model_coordinates", list(action_item.get("coordinates") or []))
-        action_item["coordinates"] = [int(point[0]), int(point[1])]
+        action_item["normalized_coordinates"] = grid
+        action_item["coordinates"] = pixels
     box = resolved.get("box")
     if isinstance(box, (list, tuple)) and len(box) == 4:
         action_item["target_box"] = [int(value) for value in box]

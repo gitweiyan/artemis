@@ -40,15 +40,21 @@ def _session(resolved):
 
 
 def test_the_gate_and_the_click_share_one_point():
-    item = {"action": "tap", "coordinates": [250, 100], "target_description": "京东搜索框"}
+    item = {
+        "action": "tap",
+        "coordinates": [270, 240],
+        "normalized_coordinates": [250, 100],
+        "target_description": "京东搜索框",
+    }
     session, _ = _session({"target": [221, 102], "box": BOX, "frame": "s.jpg"})
     state = SimpleNamespace(latest_screenshot="s.jpg")
 
     asyncio.run(_resolve_dispatch_target(SimpleNamespace(), session, item, state))
 
-    assert item["coordinates"] == [221, 102], "the gate now reads the dispatch point"
+    assert item["normalized_coordinates"] == [221, 102], "the gate now reads the dispatch point"
+    assert item["coordinates"] == [239, 245], "pixels, not the grid point (1080x2400)"
     assert item["target_box"] == BOX, "and the assertion crops the same rectangle"
-    assert item["model_coordinates"] == [250, 100], "the model's guess is kept as evidence"
+    assert item["model_normalized_coordinates"] == [250, 100], "the guess is kept as evidence"
     assert item["target_resolved"]["frame"] == "s.jpg"
 
 
@@ -61,17 +67,22 @@ def test_an_unresolvable_target_leaves_the_action_untouched():
 
     assert item["coordinates"] == [250, 100]
     assert "target_resolved" not in item
-    assert "model_coordinates" not in item
+    assert "model_normalized_coordinates" not in item
 
 
 def test_an_already_matching_point_is_not_relabelled_as_a_model_guess():
-    item = {"action": "tap", "coordinates": [221, 102], "target_description": "搜索框"}
+    item = {
+        "action": "tap",
+        "coordinates": [239, 245],
+        "normalized_coordinates": [221, 102],
+        "target_description": "搜索框",
+    }
     session, _ = _session({"target": [221, 102], "box": BOX, "frame": "s.jpg"})
     state = SimpleNamespace(latest_screenshot="s.jpg")
 
     asyncio.run(_resolve_dispatch_target(SimpleNamespace(), session, item, state))
 
-    assert "model_coordinates" not in item
+    assert "model_normalized_coordinates" not in item
 
 
 def test_a_failing_resolver_never_breaks_the_action():
@@ -223,7 +234,10 @@ def test_process_action_feeds_the_gate_the_resolved_point(monkeypatch):
         safety_gate = None
 
         def __init__(self):
-            self.ctx = SimpleNamespace(data_engine=None)
+            self.ctx = SimpleNamespace(
+                data_engine=None,
+                device=SimpleNamespace(device_width=1080, device_height=2400),
+            )
 
         async def _exec_action(self, _session, _item, _state):
             raise AssertionError("a refused action must not be dispatched")
@@ -241,8 +255,8 @@ def test_process_action_feeds_the_gate_the_resolved_point(monkeypatch):
             _process_action(_Node(), state, _Session(), item, "tap", "pre", burst=False)
         )
 
-    assert seen and seen[0]["coordinates"] == [221, 102]
-    assert seen[0]["original_coords"] == [221, 102], "one point, not two"
+    assert seen and seen[0]["coordinates"] == [239, 245]
+    assert seen[0]["original_coords"] == [239, 245], "one point, not two"
     assert seen[0]["box"] == BOX
     assert outcome.intercepted is True
 
@@ -260,7 +274,10 @@ def test_the_second_refusal_of_a_target_escalates_end_to_end(monkeypatch):
         safety_gate = None
 
         def __init__(self):
-            self.ctx = SimpleNamespace(data_engine=None)
+            self.ctx = SimpleNamespace(
+                data_engine=None,
+                device=SimpleNamespace(device_width=1080, device_height=2400),
+            )
 
         async def _exec_action(self, _session, _item, _state):  # pragma: no cover
             raise AssertionError("refused actions are never dispatched")
@@ -318,7 +335,10 @@ def test_the_record_keeps_both_the_model_point_and_the_resolved_one(monkeypatch)
         safety_gate = None
 
         def __init__(self):
-            self.ctx = SimpleNamespace(data_engine=None)
+            self.ctx = SimpleNamespace(
+                data_engine=None,
+                device=SimpleNamespace(device_width=1080, device_height=2400),
+            )
 
         async def _exec_action(self, *_args):  # pragma: no cover
             raise AssertionError("refused actions are never dispatched")
@@ -336,13 +356,84 @@ def test_the_record_keeps_both_the_model_point_and_the_resolved_one(monkeypatch)
                 _Node(),
                 state,
                 _Session(),
-                {"action": "tap", "coordinates": [250, 100], "target_description": "搜索框"},
+                {
+                    "action": "tap",
+                    "coordinates": [270, 240],
+                    "normalized_coordinates": [250, 100],
+                    "target_description": "搜索框",
+                },
                 "tap",
                 "pre",
                 burst=False,
             )
         )
 
-    assert outcome.action_item["coordinates"] == [221, 102]
-    assert outcome.action_item["model_coordinates"] == [250, 100]
+    assert outcome.action_item["normalized_coordinates"] == [221, 102]
+    assert outcome.action_item["coordinates"] == [239, 245]
+    assert outcome.action_item["model_normalized_coordinates"] == [250, 100]
     assert outcome.action_item["target_box"] == BOX
+
+
+def test_the_operator_verb_is_translated_before_locating(monkeypatch):
+    """`tap` is not `click`: the resolver must speak the locator's vocabulary.
+
+    Found on the 2026-11-27 device run — the resolver returned nothing for every action and
+    the gate silently went on judging the model's point.
+    """
+
+    from artemis.actions.device_actions import DeviceActionService
+    from artemis.core.capabilities import (
+        CapabilityDeclaration,
+        CapabilityId,
+        CapabilityManifest,
+    )
+    from artemis.core.platform_extension import PlatformExtension
+
+    asked: list[str] = []
+
+    class _Locator:
+        last_elapsed_ms = 3.0
+        last_box = (0.1, 0.1, 0.4, 0.15)
+
+        def locate(self, _image, description):
+            asked.append(description)
+            return (0.25, 0.12)
+
+    extension = PlatformExtension(
+        extension_id="test.ground",
+        platform_family="test",
+        capabilities=CapabilityManifest(
+            adapter_id="test.ground",
+            adapter_version="1",
+            declarations=(CapabilityDeclaration(CapabilityId.GROUNDING_LOCATE),),
+        ),
+        grounding=_Locator(),
+    )
+    service = DeviceActionService(
+        SimpleNamespace(
+            device_session=SimpleNamespace(adapter_state={"platform_extension": extension})
+        ),
+        port=object(),
+    )
+    state = SimpleNamespace(latest_screenshot="frame.jpg")
+    monkeypatch.setattr("pathlib.Path.read_bytes", lambda self: b"frame")
+
+    resolved = asyncio.run(
+        service.resolve_target(
+            {"action": "tap", "normalized_coordinates": [200, 135], "target_description": "搜索框"},
+            state,
+        )
+    )
+
+    assert asked == ["搜索框"], "an operator verb must still reach the locator"
+    assert resolved is not None
+    assert resolved["target"] == [250, 125], "the box centre becomes the click point"
+    assert resolved["box"] == [100, 100, 400, 150]
+
+
+def test_an_action_without_a_description_is_not_located():
+    from artemis.actions.device_actions import DeviceActionService
+
+    service = DeviceActionService(SimpleNamespace(device_session=None), port=object())
+
+    assert asyncio.run(service.resolve_target({"action": "tap", "coordinates": [1, 2]}, SimpleNamespace())) is None

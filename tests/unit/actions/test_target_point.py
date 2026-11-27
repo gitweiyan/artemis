@@ -45,6 +45,20 @@ def test_a_box_covering_the_whole_screen_is_not_a_control():
 
 def test_a_sliver_is_not_a_text_field():
     assert validated_box((0.10, 0.10, 0.12, 0.90)) is None, "aspect 0.025"
+    assert validated_box((0.10, 0.10, 0.40, 0.104)) is None, "4 grid units tall"
+
+
+def test_a_phone_search_bar_survives_the_grid_stretch():
+    """On a portrait screen the grid stretches y 2.2x: 16.8 is a search bar, not a sliver.
+
+    The 2026-11-27 run boxed the JD search bar at aspect 16.8; a pixel-space limit of 12
+    would have thrown that box away and silently gone back to the model's point.
+    """
+
+    box = validated_box((0.129, 0.129, 0.465, 0.149))
+
+    assert box is not None
+    assert centre_in_grid(box) == [297, 139]
 
 
 def test_an_inverted_or_out_of_frame_box_is_rejected():

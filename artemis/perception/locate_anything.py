@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import base64
 import json
+import os
 import threading
 import time
 import urllib.request
@@ -129,6 +130,9 @@ class LocateAnythingDetector:
         #: Normalized (0..1) box from the last successful answer, when the service gave
         #: one (ADR-021 A1). ``None`` means "the locator could only say where, not what".
         self.last_box: tuple[float, float, float, float] | None = None
+        #: ``ARTEMIS_GROUNDING_TASK``: "bbox" (default) asks for a rectangle, "point" asks
+        #: for the historical single coordinate.
+        self.task = str(os.environ.get("ARTEMIS_GROUNDING_TASK") or "bbox").strip().lower()
 
     def warm_up(self) -> bool:
         """Pay the model load now, in this thread; never raises and never counts as a failure.
@@ -177,7 +181,16 @@ class LocateAnythingDetector:
         started = time.monotonic()
         try:
             payload = json.dumps(
-                {"image": _data_url(image), "prompt": str(prompt), "w": 0, "h": 0}
+                {
+                    "image": _data_url(image),
+                    "prompt": str(prompt),
+                    # Ask for the rectangle, not just a point: its centre is the click and
+                    # its extent is the assertion crop (ADR-021 A1). ``point`` stays
+                    # available for services that only answer with a coordinate.
+                    "task": self.task,
+                    "w": 0,
+                    "h": 0,
+                }
             ).encode("utf-8")
             request = urllib.request.Request(
                 f"{self.url}/predict",

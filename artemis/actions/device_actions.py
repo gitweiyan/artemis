@@ -387,13 +387,20 @@ class DeviceActionService:
 
         if not isinstance(action_item, dict):
             return None
+        from artemis.actions.names import OPERATOR_ACTION_TO_CANONICAL
+
+        # The Validator speaks operator verbs (``tap``, ``focus_and_input_text``) while the
+        # locator is keyed on canonical tool names (``click``, ``input_text``). Without
+        # this map the resolver silently found nothing and the gate kept judging the
+        # model's guess — invisible until the 2026-11-27 device run.
+        raw_name = OPERATOR_ACTION_TO_CANONICAL.get(
+            str(action_item.get("action") or ""), str(action_item.get("action") or "")
+        )
         args = {
             "target": action_item.get("normalized_coordinates") or action_item.get("coordinates"),
             "target_description": action_item.get("target_description"),
         }
-        located, record = await self._locate_coordinate_target(
-            str(action_item.get("action") or ""), args, state
-        )
+        located, record = await self._locate_coordinate_target(raw_name, args, state)
         if not record or record.get("error"):
             # A failed locate is not a resolution: leave the executor its own attempt.
             return None

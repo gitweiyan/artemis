@@ -41,11 +41,19 @@ __all__ = [
 #: ``ARTEMIS_GROUNDING_CENTER=0`` keeps the historical behaviour (the locator's point).
 ENV_CENTRE = "ARTEMIS_GROUNDING_CENTER"
 
-#: Reject boxes that cannot be a control: bigger than this share of the frame, or with an
-#: aspect ratio outside this range (a search field is wide, a button is not a sliver).
+#: Reject boxes that cannot be a control: bigger than this share of the frame, thinner
+#: than this, or with an aspect ratio outside this range.
+#:
+#: The ratios are measured in the action layer's 0..1000 grid, where a portrait screen is
+#: stretched 2.2x vertically: a phone search bar at pixel aspect 7.7 is 16.8 here, and a
+#: square button is 2.2. A pixel-space rule would have rejected the JD search bar on the
+#: 2026-11-27 run (aspect 16.8 > 12), so the limits are grid-space limits.
 MAX_BOX_AREA = 0.40
-MIN_ASPECT = 1.2
-MAX_ASPECT = 12.0
+MIN_ASPECT = 1.5
+MAX_ASPECT = 40.0
+#: No side shorter than this (8/1000 of the screen): a two-pixel sliver is a stroke, not a
+#: control.
+MIN_BOX_SIDE = 0.008
 
 
 def centre_enabled(env: dict[str, str] | None = None) -> bool:
@@ -68,6 +76,8 @@ def validated_box(raw: Any) -> tuple[float, float, float, float] | None:
     if not (0.0 <= left < right <= 1.0 and 0.0 <= top < bottom <= 1.0):
         return None
     width, height = right - left, bottom - top
+    if width < MIN_BOX_SIDE or height < MIN_BOX_SIDE:
+        return None
     if width * height > MAX_BOX_AREA:
         return None
     if height <= 0:
