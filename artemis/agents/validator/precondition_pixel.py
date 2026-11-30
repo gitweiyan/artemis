@@ -26,10 +26,12 @@ is injected by the facade so that tests patching
 
 import asyncio
 import base64
+import io
 import math
 from pathlib import Path
 
 from langchain_core.messages import HumanMessage, SystemMessage
+from PIL import Image
 
 from artemis.agents.validator.categories import ValidationErrorCategory
 from artemis.context import ArtemisContext
@@ -209,10 +211,13 @@ async def _run_attempt(
             f"Failed to acquire a live screenshot from the observation port ({failure})."
         )
 
-    # B. Decode and crop the live screen target
+    # B. Decode and crop the live screen target — in the live frame's own space, which may
+    # differ from the original frame's (a rotated capture, a different downscale).
     live_bytes = base64.b64decode(live_screenshot_b64)
+    _live_size = _image_size(live_bytes)
+    live_coords = (frame_point(action_item, _live_size) if _live_size else None) or current_coords
     live_crop_bytes = visualization.crop_and_annotate_target(
-        live_bytes, current_coords, crop_size=None, dot_radius=15
+        live_bytes, live_coords, crop_size=None, dot_radius=15
     )
 
     # C. Formulate multi-modal verification message
@@ -283,6 +288,45 @@ async def _run_attempt(
     return True, ValidationErrorCategory.PIXEL_BYPASSED, ""
 
 
+def _image_size(image_bytes: bytes) -> tuple[int, int] | None:
+    """The captured frame's pixel size, or ``None`` when the bytes are not an image.
+
+    Undecodable bytes are the caller's problem (the VLM path reports them); here they only
+    mean "cannot convert", which keeps the historical coordinates in play.
+    """
+
+    try:
+        with Image.open(io.BytesIO(image_bytes)) as image:
+            return image.size
+    except Exception:  # noqa: BLE001 - a non-image frame is not this function's failure
+        return None
+
+
+def frame_point(action_item: dict, frame_size: tuple[int, int]) -> list[int] | None:
+    """The action's target in **frame** pixels, or ``None`` when the item has no grid point.
+
+    An action item speaks two spaces: ``normalized_coordinates`` (the agent's 0..1000 grid)
+    and ``coordinates`` (device pixels — 1080x2400 on the iOS rig). The captured frame is a
+    third space (450x974), and ``visualization.crop_and_annotate_target`` takes whatever it
+    is given as *frame* pixels. Handing it device pixels drew the dot 2400/974 = 2.46x too
+    low, so on 2026-11-30 the gate refused a valid search-bar tap with "the red dot sits on
+    a search-history row" — true about the dot, false about the action.
+
+    The grid point is the only unambiguous description of the target, so it is preferred;
+    an item without one keeps the historical coordinates (the caller decides what to do).
+    """
+
+    grid = action_item.get("normalized_coordinates")
+    if not (isinstance(grid, (list, tuple)) and len(grid) == 2):
+        return None
+    width, height = frame_size
+    try:
+        x, y = float(grid[0]), float(grid[1])
+    except (TypeError, ValueError):
+        return None
+    return [round(x / 1000 * width), round(y / 1000 * height)]
+
+
 async def validate_action_precondition_pixel(
     ctx: ArtemisContext,
     session,
@@ -319,6 +363,13 @@ async def validate_action_precondition_pixel(
     # 2. Decode and crop the static reference (original) image ONCE outside the loop to save CPU
     try:
         orig_bytes = base64.b64decode(pre_screenshot_b64)
+        _orig_size = _image_size(orig_bytes)
+        orig_coords = (frame_point(action_item, _orig_size) if _orig_size else None) or orig_coords
+        logger.info(
+            f"Pre-execution pixel validation: dot on the original frame at {orig_coords}"
+            f" (grid {action_item.get('normalized_coordinates')},"
+            f" device {action_item.get('coordinates')})"
+        )
         orig_crop_bytes = visualization.crop_and_annotate_target(
             orig_bytes, orig_coords, crop_size=None, dot_radius=15
         )
