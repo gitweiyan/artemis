@@ -46,7 +46,7 @@ def test_the_gate_and_the_click_share_one_point():
         "normalized_coordinates": [250, 100],
         "target_description": "京东搜索框",
     }
-    session, _ = _session({"target": [221, 102], "box": BOX, "frame": "s.jpg"})
+    session, _ = _session({"state": "resolved", "target": [221, 102], "box": BOX, "frame": "s.jpg"})
     state = SimpleNamespace(latest_screenshot="s.jpg")
 
     asyncio.run(_resolve_dispatch_target(SimpleNamespace(), session, item, state))
@@ -77,7 +77,7 @@ def test_an_already_matching_point_is_not_relabelled_as_a_model_guess():
         "normalized_coordinates": [221, 102],
         "target_description": "搜索框",
     }
-    session, _ = _session({"target": [221, 102], "box": BOX, "frame": "s.jpg"})
+    session, _ = _session({"state": "resolved", "target": [221, 102], "box": BOX, "frame": "s.jpg"})
     state = SimpleNamespace(latest_screenshot="s.jpg")
 
     asyncio.run(_resolve_dispatch_target(SimpleNamespace(), session, item, state))
@@ -193,7 +193,9 @@ def test_the_executor_does_not_locate_twice_on_the_same_frame(monkeypatch):
     _args, record = asyncio.run(service._locate_coordinate_target("click", args, state))
 
     assert located == [], "the pre-check already located this target"
-    assert record == {"source": "grounding", "point": [221, 102]}
+    assert record["state"] == "resolved"
+    assert record["reused"] is True
+    assert record["point"] == [221, 102]
 
 
 def test_a_stale_frame_forces_a_fresh_locate(monkeypatch):
@@ -206,7 +208,8 @@ def test_a_stale_frame_forces_a_fresh_locate(monkeypatch):
 
     _args, record = asyncio.run(service._locate_coordinate_target("click", args, state))
 
-    assert record is None, "no extension is composed, so the historical no-op applies"
+    assert record["state"] == "unavailable"
+    assert record["reason"] == "capability_missing", "no extension is composed here"
 
 
 def test_process_action_feeds_the_gate_the_resolved_point(monkeypatch):
@@ -244,7 +247,7 @@ def test_process_action_feeds_the_gate_the_resolved_point(monkeypatch):
 
     class _Session:
         async def resolve_target(self, action_item, state):
-            return {"target": [221, 102], "box": BOX, "frame": "s.jpg"}
+            return {"state": "resolved", "target": [221, 102], "box": BOX, "frame": "s.jpg"}
 
     monkeypatch.setenv(ENV_RESOLVE_BEFORE_GATE, "1")
     item = {"action": "tap", "coordinates": [250, 100], "target_description": "京东搜索框"}
@@ -345,7 +348,7 @@ def test_the_record_keeps_both_the_model_point_and_the_resolved_one(monkeypatch)
 
     class _Session:
         async def resolve_target(self, *_args):
-            return {"target": [221, 102], "box": BOX, "frame": "s.jpg"}
+            return {"state": "resolved", "target": [221, 102], "box": BOX, "frame": "s.jpg"}
 
     monkeypatch.setenv(ENV_RESOLVE_BEFORE_GATE, "1")
     state = SimpleNamespace(latest_screenshot="s.jpg", current_step_id=None)
@@ -436,4 +439,162 @@ def test_an_action_without_a_description_is_not_located():
 
     service = DeviceActionService(SimpleNamespace(device_session=None), port=object())
 
-    assert asyncio.run(service.resolve_target({"action": "tap", "coordinates": [1, 2]}, SimpleNamespace())) is None
+    resolve = asyncio.run(
+        service.resolve_target({"action": "tap", "coordinates": [1, 2]}, SimpleNamespace())
+    )
+
+    assert resolve["state"] == "unavailable"
+    assert resolve["reason"] == "no_description", "a coordinate target owes a description"
+    assert resolve["dispatch_point"] == [1, 2], "the model's own point is still dispatched"
+
+
+# --- F2-2 / F2-3: an unresolved target leaves a reason, and counts as a degradation ------
+
+
+def test_every_early_exit_of_the_locator_says_why():
+    """Seven `return args, None` became seven different reasons."""
+    from artemis.actions.device_actions import DeviceActionService
+
+    service = DeviceActionService(SimpleNamespace(device_session=None), port=object())
+    state = SimpleNamespace(latest_screenshot=None)
+
+    cases = [
+        ("swipe", {"target": [1, 2], "target_description": "x"}, "not_applicable"),
+        ("click", {"coordinates": "nonsense"}, "no_target"),
+        ("click", {"target": [1, 2]}, "no_description"),
+        ("click", {"target": [1, 2], "target_description": "搜索框"}, "capability_missing"),
+    ]
+    for raw_name, args, expected in cases:
+        _args, record = asyncio.run(service._locate_coordinate_target(raw_name, args, state))
+        assert record["reason"] == expected, (raw_name, args, record)
+
+    # No frame is a separate reason, and it only applies once a capability exists.
+    from artemis.core.capabilities import (
+        CapabilityDeclaration,
+        CapabilityId,
+        CapabilityManifest,
+    )
+    from artemis.core.platform_extension import PlatformExtension
+
+    class _Locator:
+        def locate(self, *_args):
+            return None
+
+    extension = PlatformExtension(
+        extension_id="t",
+        platform_family="t",
+        capabilities=CapabilityManifest(
+            adapter_id="t",
+            adapter_version="1",
+            declarations=(CapabilityDeclaration(CapabilityId.GROUNDING_LOCATE),),
+        ),
+        grounding=_Locator(),
+    )
+    with_ext = DeviceActionService(
+        SimpleNamespace(device_session=SimpleNamespace(adapter_state={"platform_extension": extension})),
+        port=object(),
+    )
+    _args, record = asyncio.run(
+        with_ext._locate_coordinate_target(
+            "click", {"target": [1, 2], "target_description": "搜索框"}, state
+        )
+    )
+    assert record["reason"] == "no_screenshot"
+
+
+def test_an_unresolved_target_is_recorded_and_counted(monkeypatch):
+    """F2-3: the record says the point is a guess, and the run counts it once."""
+
+    from unittest.mock import patch
+
+    from artemis.agents.validator.categories import ValidationErrorCategory
+    from artemis.agents.validator.execution_loop import _process_action
+
+    seen_degradations: list[tuple[str, object]] = []
+
+    class _Node:
+        safety_gate = None
+
+        def __init__(self):
+            self.ctx = SimpleNamespace(
+                data_engine=None,
+                device=SimpleNamespace(device_width=1080, device_height=2400),
+            )
+
+        async def _exec_action(self, *_args):
+            return False, "dispatch stopped by the test"
+
+    class _Session:
+        async def resolve_target(self, *_args):
+            return {
+                "state": "unavailable",
+                "reason": "no_screenshot",
+                "frame": None,
+                "model_point": [250, 100],
+                "dispatch_point": [250, 100],
+            }
+
+    async def _gate(*_args, **_kwargs):
+        return True, ValidationErrorCategory.PIXEL_BYPASSED, ""
+
+    monkeypatch.setenv(ENV_RESOLVE_BEFORE_GATE, "1")
+    with (
+        patch("artemis.agents.validator.execution_loop._run_precondition_gate", _gate),
+        patch(
+            "artemis.agents.validator.execution_loop.degradations.record",
+            lambda _ctx, kind, detail=None: seen_degradations.append((kind, detail)),
+        ),
+    ):
+        outcome = asyncio.run(
+            _process_action(
+                _Node(),
+                SimpleNamespace(latest_screenshot=None, current_step_id=None),
+                _Session(),
+                {"action": "tap", "coordinates": [270, 240], "target_description": "搜索框"},
+                "tap",
+                "pre",
+                burst=False,
+            )
+        )
+
+    resolve = outcome.action_item["resolve"]
+    assert resolve["state"] == "unavailable"
+    assert resolve["reason"] == "no_screenshot"
+    assert resolve["dispatch_point"] == [250, 100]
+    kinds = [kind for kind, _detail in seen_degradations]
+    assert ("resolution_unavailable", "no_screenshot") in seen_degradations
+    assert kinds.count("resolution_unavailable") == 1, "counted once per action, not per call"
+    assert "target_resolved" not in outcome.action_item, "no point was resolved"
+
+
+def test_a_platform_without_a_locator_is_not_a_failure():
+    """Android taps have no locator: recording that as "unverified" would bury the iOS
+    failures under a hundred innocent Android lines."""
+
+    from artemis.actions.device_actions import DeviceActionService
+
+    service = DeviceActionService(SimpleNamespace(device_session=None), port=object())
+
+    resolve = asyncio.run(
+        service.resolve_target(
+            {"action": "tap", "coordinates": [540, 1200], "target_description": "play button"},
+            SimpleNamespace(latest_screenshot=None),
+        )
+    )
+
+    assert resolve["state"] == "unavailable"
+    assert resolve["reason"] == "capability_missing"
+    assert resolve["expected"] is False, "nothing was expected from this platform"
+
+
+def test_a_missing_description_is_the_model_s_fault_and_is_expected():
+    from artemis.actions.device_actions import DeviceActionService
+
+    service = DeviceActionService(SimpleNamespace(device_session=None), port=object())
+
+    resolve = asyncio.run(
+        service.resolve_target({"action": "tap", "coordinates": [540, 1200]}, SimpleNamespace())
+    )
+
+    assert resolve["reason"] == "no_description"
+    assert resolve["expected"] is True, "a coordinate target owes a description"

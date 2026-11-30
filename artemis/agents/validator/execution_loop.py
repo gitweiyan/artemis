@@ -339,6 +339,37 @@ async def _resolve_dispatch_target(node, session, action_item: dict, state: Stat
         return
     if not resolved:
         return
+    # F2-3: the resolver always answers *why*, so "the locator was unavailable" is a fact
+    # in the record instead of a silent fallback to the model's guess. Measured before
+    # this: 113 action records in session c9321e6c, none of which said a point was a guess.
+    resolve_state = str(resolved.get("state") or "")
+    action_item["resolve"] = {
+        key: resolved.get(key)
+        for key in (
+            "state",
+            "reason",
+            "frame",
+            "model_point",
+            "target",
+            "dispatch_point",
+            "box",
+            "elapsed_ms",
+            "source",
+            "detail",
+            "expected",
+        )
+        if resolved.get(key) is not None
+    }
+    if resolve_state != "resolved":
+        if resolved.get("expected", True):
+            # Only count it when the platform could have located: an Android tap has no
+            # locator, and counting those would bury the real failures.
+            degradations.record(
+                getattr(node, "ctx", None),
+                degradations.RESOLUTION_UNAVAILABLE,
+                resolved.get("reason") or "unknown",
+            )
+        return
     point = resolved.get("target")
     if not (isinstance(point, (list, tuple)) and len(point) == 2):
         return

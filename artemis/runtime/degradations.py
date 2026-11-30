@@ -48,6 +48,10 @@ ACTION_FAILED = "action_failed"
 PRECHECK_BYPASSED = "precheck_bypassed"
 #: An action was dispatched on a screen older than the staleness budget.
 OBSERVATION_STALE = "observation_stale"
+#: The coordinate target could not be located (no capability, no frame, locator failed,
+#: or the model gave no description): the dispatched point is the model's own guess.
+#: Counted once per action, and only when the action carried a coordinate target.
+RESOLUTION_UNAVAILABLE = "resolution_unavailable"
 
 #: Kinds that mean a capability was missing, as opposed to a retried call.
 CAPABILITY_KINDS = frozenset(
@@ -56,7 +60,9 @@ CAPABILITY_KINDS = frozenset(
 
 #: Kinds that record a failure the run survived. They are not capability losses on their
 #: own — one retried tap is normal — but they are the evidence a reader needs.
-FAILURE_KINDS = frozenset({ACTION_FAILED, PRECHECK_BYPASSED, OBSERVATION_STALE})
+FAILURE_KINDS = frozenset(
+    {ACTION_FAILED, PRECHECK_BYPASSED, OBSERVATION_STALE, RESOLUTION_UNAVAILABLE}
+)
 
 #: A run that lost this many actions is not "healthy with retries".
 ACTION_FAILED_DEGRADED_THRESHOLD = 3
@@ -260,6 +266,7 @@ __all__ = [
     "ACTION_FAILED_DEGRADED_THRESHOLD",
     "ARCHIVE_INCOMPLETE",
     "OBSERVATION_STALE",
+    "RESOLUTION_UNAVAILABLE",
     "PRECHECK_BYPASSED",
     "FAILURE_KINDS",
     "amend_run_outcome",

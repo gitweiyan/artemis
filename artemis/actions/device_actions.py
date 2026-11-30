@@ -68,6 +68,45 @@ __all__ = ["DeviceActionService"]
 #: Actions whose ``target`` is a single point: an element index or an [x, y] pair.
 _POINT_TARGET_ACTIONS: frozenset[str] = frozenset({"click", "long_press", "input_text"})
 
+# --- Why a coordinate target was not located (F2-2) ----------------------------------
+#
+# The seven early returns below used to be ``return args, None``: identical to "this action
+# has no coordinate target", so nothing downstream could tell "not applicable" from "tried
+# and could not". Measured on session c9321e6c: 113 action records, zero of them could say
+# why a point was the model's guess.
+NOT_APPLICABLE = "not_applicable"
+NO_TARGET = "no_target"
+NO_DESCRIPTION = "no_description"
+NO_POINT = "no_point"
+CAPABILITY_MISSING = "capability_missing"
+NO_LOCATOR = "no_locator"
+NO_SCREENSHOT = "no_screenshot"
+IMAGE_UNREADABLE = "image_unreadable"
+LOCATE_FAILED = "grounding_failed"
+
+#: Reasons that mean "there was nothing to locate" rather than "locating did not work".
+LOCATE_SKIP_REASONS: frozenset[str] = frozenset({NOT_APPLICABLE, NO_TARGET})
+
+#: Reasons where the platform never offered to locate: a device without the capability
+#: is not a failure of *this* action, and must not be reported as one (Android would
+#: otherwise flag every single tap as "target not verified").
+LOCATE_NOT_EXPECTED: frozenset[str] = frozenset({CAPABILITY_MISSING, NO_LOCATOR})
+
+
+def _locate_skip(reason: str) -> dict[str, Any]:
+    """The action carries no locatable target: recorded, but never counted as a failure."""
+
+    return {"state": "skipped", "reason": reason}
+
+
+def _locate_unavailable(reason: str, *, detail: str | None = None) -> dict[str, Any]:
+    """A target that should have been located was not: the coordinates are a guess."""
+
+    record: dict[str, Any] = {"state": "unavailable", "reason": reason}
+    if detail:
+        record["error"] = detail
+    return record
+
 
 class _ArgError(ValueError):
     """Argument-translation failure whose message is already fully formatted."""
@@ -203,7 +242,7 @@ class DeviceActionService:
                 wire_name, wire_args, finalize, target_semantics = self._translate(
                     raw_name, args, state, index_elements=index_elements
                 )
-                if locate_record:
+                if locate_record and locate_record.get("state") != "skipped":
                     target_semantics = {**target_semantics, "locate_anything": locate_record}
                 if raw_name in _POINT_TARGET_ACTIONS:
                     # The normalized point the action was sent to: the recorded
@@ -284,9 +323,14 @@ class DeviceActionService:
             # estimate, and the model has to know that: the tool used to report a plain
             # "Tapped at [x, y]" for a click nobody verified (2026-11-06 15:58: five
             # such clicks, all on the wrong control).
-            unverified = bool(locate_record and locate_record.get("error"))
+            unverified = bool(
+                locate_record
+                and locate_record.get("state") == "unavailable"
+                and str(locate_record.get("reason") or "") not in LOCATE_NOT_EXPECTED
+            )
             if unverified and raw_name in _POINT_TARGET_ACTIONS:
-                reason = str(locate_record.get("error"))[:120]
+                detail = locate_record.get("error") or locate_record.get("reason") or "unknown"
+                reason = str(detail)[:120]
                 message = (
                     f"{message} Target was NOT verified by the locator ({reason});"
                     " the coordinates are your own estimate — confirm on screen before"
@@ -401,22 +445,40 @@ class DeviceActionService:
             "target_description": action_item.get("target_description"),
         }
         located, record = await self._locate_coordinate_target(raw_name, args, state)
-        if not record or record.get("error"):
-            # A failed locate is not a resolution: leave the executor its own attempt.
-            return None
-        point = located.get("target")
-        if not (isinstance(point, (list, tuple)) and len(point) == 2):
-            return None
+        record = dict(record or {})
         frame = getattr(state, "latest_screenshot", None)
-        resolved: dict[str, Any] = {
-            "target": [int(point[0]), int(point[1])],
+        state_name = str(record.get("state") or ("resolved" if record.get("point") else "unavailable"))
+        model_point = args.get("target")
+        reason = record.get("reason")
+        resolve: dict[str, Any] = {
+            "state": state_name,
+            "reason": reason,
+            # Whether locating was *possible* on this platform for this action: an
+            # Android tap has no locator, which is not the same as a failed one.
+            "expected": bool(state_name != "skipped" and reason not in LOCATE_NOT_EXPECTED),
             "frame": str(frame) if frame else None,
-            "locate_anything": dict(record),
+            "model_point": (
+                [int(model_point[0]), int(model_point[1])]
+                if isinstance(model_point, (list, tuple)) and len(model_point) == 2
+                else None
+            ),
+            "elapsed_ms": record.get("elapsed_ms"),
+            "source": record.get("source"),
         }
+        if record.get("error"):
+            resolve["detail"] = str(record["error"])[:160]
         box = located.get("target_box")
         if isinstance(box, (list, tuple)) and len(box) == 4:
-            resolved["box"] = [int(value) for value in box]
-        return resolved
+            resolve["box"] = [int(value) for value in box]
+        point = located.get("target")
+        if state_name == "resolved" and isinstance(point, (list, tuple)) and len(point) == 2:
+            resolve["target"] = [int(point[0]), int(point[1])]
+            resolve["locate_anything"] = record
+            return resolve
+        # Not resolved: the caller still records *why* (F2-3) and dispatches the model's
+        # own point. Returning None here is what made the failure invisible.
+        resolve["dispatch_point"] = resolve.get("model_point")
+        return resolve
 
     async def _locate_coordinate_target(
         self, raw_name: str, args: dict[str, Any], state: Any
@@ -429,37 +491,41 @@ class DeviceActionService:
         down, no screenshot) leaves the model's coordinates untouched.
         """
         if raw_name not in ("click", "long_press", "input_text"):
-            return args, None
+            return args, _locate_skip(NOT_APPLICABLE)
         # The Validator may already have located this target before the pre-check, so
         # that the pre-check and the dispatch judge one point (ADR-021 A1). Re-locating
         # here would produce a second, different answer to the same question.
         resolved = args.get("target_resolved")
         if isinstance(resolved, dict) and resolved and self._resolution_is_fresh(resolved, state):
             record = resolved.get("locate_anything")
-            return args, dict(record) if isinstance(record, dict) else None
+            if isinstance(record, dict) and record:
+                return args, {**record, "state": "resolved", "reused": True}
+            return args, _locate_skip(NO_POINT)
         target = args.get("target") or args.get("coordinates")
         if not (isinstance(target, (list, tuple)) and len(target) == 2):
-            return args, None
+            return args, _locate_skip(NO_TARGET)
         description = args.get("target_description")
         if not (isinstance(description, str) and description.strip()):
-            return args, None
+            return args, _locate_unavailable(NO_DESCRIPTION)
         extension = extension_from_context(self.ctx)
         if extension is None or not extension.supports(CapabilityId.GROUNDING_LOCATE):
-            return args, None
+            return args, _locate_unavailable(CAPABILITY_MISSING)
         locator = extension.grounding
         if locator is None:
-            return args, None
+            return args, _locate_unavailable(NO_LOCATOR)
         screenshot_path = getattr(state, "latest_screenshot", None)
         if not screenshot_path:
-            return args, None
+            return args, _locate_unavailable(NO_SCREENSHOT)
         try:
             image = Path(screenshot_path).read_bytes()
         except OSError:
-            return args, None
+            return args, _locate_unavailable(IMAGE_UNREADABLE)
         source = str(getattr(locator, "source_id", "grounding"))
         point = await asyncio.to_thread(locator.locate, image, description.strip())
         if point is None:
             return args, {
+                "state": "unavailable",
+                "reason": LOCATE_FAILED,
                 "source": source,
                 "description": description.strip(),
                 "error": getattr(locator, "last_error", None) or "no point",
@@ -471,6 +537,7 @@ class DeviceActionService:
         ]
         original = [int(target[0]), int(target[1])]
         record: dict[str, Any] = {
+            "state": "resolved",
             "source": source,
             "description": description.strip(),
             "point": located,
