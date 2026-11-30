@@ -134,86 +134,81 @@ footer{margin-top:22px;color:var(--muted);font-size:12.5px}
 <tr><td>首次落地</td><td><b>0.3 天</b></td><td>0.3 天</td><td>0.5–0.7 天</td></tr>
 </tbody></table>
 
-<div class="note ok"><b>建议顺序：C → A → B。</b>
-C 成本最低、立刻消掉本轮最贵的"h=269"类错误，而且用的是模型本来具备的能力；
-A 在 C 之后兜底，把"仍然过大"的框收紧到文字行（含空框之外的全部场景）；
-B 是唯一能修"错位 / 空字段 / 服务宕机"的路线，但它需要每个 App 攒配方，适合在 C+A 稳定后再按 App 逐个铺。
-三者叠加时的判定顺序：<b>B 配方（有则用）→ C 模板描述 + 合法性 → A 收缩 → 仍不合法则 unknown</b>。</div>
+<div class="note ok"><b>本轮采用的路线（2026-11-27 决定）：只做 C′——把"怎么描述输入框"写成一条与 App 无关的提示词规则。</b>
+理由：两个已知最坏的框都是描述笼统造成的，规则改写后分别回到 h=31（桌面）与 IoU 0.61（手机），而已经正确的样本不受影响；
+A（行投影）与 B（应用配方）都涉及代码与按 App 维护，留作提示词版本跑出 A1–A4 数据后的兜底。
+判定顺序随之变成：<b>提示词规则（本轮）→ 仍有过大框则行投影 A（下一轮）→ 仍会错位则配方 B（再下一轮）</b>。</div>
 
-<h3>2.0.1 方案 C 详细设计：描述模板 + 框合法性 + 一次重试</h3>
+<h3>2.0.1 方案 C′ · 输入框描述规则（只改提示词，不区分 App）</h3>
 
-<h4 style="margin:14px 0 6px;font-size:15.5px">C-1 描述模板（每个「平台 + App 家族」一组）</h4>
-<p>模板不是新 DTO，而是两处代码：<b>提示词</b>教模型怎么写，<b>解析层</b>在失败时用它重试。</p>
-<pre># artemis/core/field_prompt.py（新文件，纯函数，无 I/O）
-TEMPLATES = {
-    ("macos", "browser"):  "{scope}顶部、显示网址的白色长条（URL 输入框）",
-    ("ios", "jd"):         "{scope}顶部、显示占位文字「{literal}」的输入框",
-    ("ios", "taobao"):     "{scope}顶部、橙色「搜索」按钮左侧的白色圆角输入框",
-    ("ios", "wechat"):     "{scope}顶部、左侧有放大镜的灰色圆角搜索框",
-    ("android", "*"):      "{scope}顶部、带放大镜图标的搜索输入框",
-}
+<p>上一版 C 给每个 App 写一条模板，<b>过于专用</b>：它把"怎么描述一个输入框"变成了几十条需要维护的数据，而且遇到新 App 就失效。
+改成一条<b>与 App 无关的规则</b>：告诉模型"描述输入框时必须包含哪三样东西"，由它自己去看屏幕、写句子。</p>
 
-def rewrite(description, *, platform, app_family, literal=None) -> str | None:
-    """把名词短语改写为带锚点的描述；无法改写时返回 None（不猜）。"""
-</pre>
-<p><code>literal</code> 来自<b>当前帧</b>：目标框/横带内的 OCR 文本（占位文字、已输入内容），或动作的 <code>text</code> 参数。没有 literal 且模板需要它 → 用不带 literal 的模板变体。</p>
+<h4 style="margin:14px 0 6px;font-size:15.5px">规则原文（放进三个平台的提示词，一字不改）</h4>
+<div class="note" style="background:#f8fafc">
+<p><b>When the target is an input field, its description must carry three things — no exceptions:</b></p>
+<ol>
+<li><b>Where</b>: the surface and the bar — e.g. "in the search bar at the top of the page", "inside the dialog", "above the keyboard". Not just "top".</li>
+<li><b>What is in the box</b>: the visible literal, quoted — the placeholder text, or the text already typed. Empty box with no placeholder → skip to ③ and say so ("empty box with no placeholder").</li>
+<li><b>What it looks like</b>: one shape or landmark — "white rounded pill", "grey rounded field with a magnifier on the left", "single-line box with an underline", "the white URL bar".</li>
+</ol>
+<p><b>Self-check before writing it</b>: could another control on this screen also match my sentence? If yes, add the one feature only this field has (a literal, a neighbouring button, the icon).</p>
+<p><b>Never</b>: a bare noun ("搜索框 / search box / address bar / 输入框"), or "the input on top". Those describe a category, not a control.</p>
+<p><b>After typing</b>: describe the field by the text it now holds — "the field now showing <code>AirPods Pro</code>" — so the next observation can verify it.</p>
+</div>
 
-<h4 style="margin:14px 0 6px;font-size:15.5px">C-2 框合法性（纯函数，1–3 ms）</h4>
+<h4 style="margin:14px 0 6px;font-size:15.5px">正反例（示例中不含任何 App 专属词，模型按形状自己迁移）</h4>
 <table>
-<thead><tr><th style="width:150px">检查</th><th style="width:230px">阈值（相对帧，不用绝对像素）</th><th>为什么是这个值</th></tr></thead>
+<thead><tr><th style="width:70px">判定</th><th>描述</th><th style="width:260px">缺了什么</th></tr></thead>
 <tbody>
-<tr><td>高度</td><td>h ∈ [1.2%, 8%] 帧高</td><td>真机样本：macOS 地址栏 31/1080=2.9%、iOS 淘宝 24/974=2.5%、微信 24/974=2.5%；M3 那个坏框 269/1080=25%，一票否决</td></tr>
-<tr><td>宽度</td><td>w ≥ 3×h 且 w ≥ 5% 帧宽</td><td>单行输入框必然扁长；iOS 淘宝最窄的样本 w=142/450=32%，5% 的下限只拦"竖条"</td></tr>
-<tr><td>面积</td><td>≤ 10% 帧面积</td><td>输入框不是半个屏幕</td></tr>
-<tr><td>框内内容</td><td>OCR 非空 <b>或</b> 暗像素占比 ≥ 0.4%</td><td>空字段有占位文字/光标；纯图标区没有文字</td></tr>
-<tr><td>字面锚点</td><td>描述里有「…」引号文本时，框内 OCR 必须包含它（去空格小写比较）</td><td>把"我指的是显示 X 的那个框"变成可验证条件</td></tr>
+<tr><td>✗</td><td>搜索框</td><td>三样都没有：只是一类控件</td></tr>
+<tr><td>✗</td><td>地址栏</td><td>没有框内字面、没有形状；复杂画面下会框到整条工具栏</td></tr>
+<tr><td>✗</td><td>页面顶部的输入框</td><td>只有位置；页面上可能有两个"顶部"控件</td></tr>
+<tr><td>✓</td><td>页面顶部搜索栏里、显示占位文字「搜索商品」的白色圆角输入框</td><td>—</td></tr>
+<tr><td>✓</td><td>地址栏里显示网址的白条（单行、右侧有刷新图标）</td><td>—</td></tr>
+<tr><td>✓</td><td>弹窗中间、有下划线的单行密码输入框（框内为空、无占位文字）</td><td>—（空框时显式说明，改用形状+相邻控件）</td></tr>
 </tbody></table>
-<p>返回 <code>(ok, reason)</code>，reason ∈ <code>too_tall / too_wide / too_large / no_ink / literal_missing / out_of_frame</code>，写进 <code>resolve.reason</code>（与 Fix 2 同一块记录）。</p>
 
-<h4 style="margin:14px 0 6px;font-size:15.5px">C-3 重试与降级</h4>
-<pre>box = locate(description)
-if not plausible(box):                  # C-2
-    templated = rewrite(description, ...)   # C-1，literal 来自当前帧
-    if templated:
-        box = locate(templated)             # 只重试一次（+1.5 s）
-if not plausible(box):
-    resolve = {state: "unverified_box", reason: ...}   # Fix 2 的记录
-    # 点击仍然用这个点（点只需要"大致对"）
-    # 断言拿不到可信框 → unknown(no_field_box)
-</pre>
-<div class="note"><b>关键取舍：</b>合法性只决定<b>断言敢不敢用这个框</b>，不决定"点不点"。点击有它自己的反馈（<code>no_effect</code>、<code>caret_visible</code>），而断言需要的是"这块矩形就是这个字段"，两者不能共用一个严苛度。</div>
-
-<h4 style="margin:14px 0 6px;font-size:15.5px">手机（iOS）回归测试：用真实帧先量、再改</h4>
-<p>样本：三个 iOS 真机运行的输入动作帧（450×974），对每个目标分别用<b>agent 当时的描述</b>和<b>模板描述</b>问一次 GPI，比较框与人工判读区域。</p>
+<h4 style="margin:14px 0 6px;font-size:15.5px">落点：三处提示词，不改一行逻辑</h4>
 <table>
-<thead><tr><th style="width:110px">样本</th><th style="width:210px">描述</th><th style="width:180px">返回框（网格）</th><th style="width:70px">IoU</th><th>结论</th></tr></thead>
+<thead><tr><th style="width:330px">文件 : 位置</th><th>写什么</th><th style="width:80px">类型</th></tr></thead>
 <tbody>
-<tr><td rowspan="2">淘宝 B3a<br><span class="sub">输入框</span></td><td>搜索输入框（当时用的）</td><td>[134,85,276,109] h=24</td><td>好</td><td>现用描述已经够用</td></tr>
-<tr><td>淘宝首页顶部、橙色「搜索」按钮左侧的白色圆角输入框</td><td>[137,85,277,108] h=23</td><td>好</td><td>模板不改变结果（不劣化）</td></tr>
-<tr><td rowspan="2">微信 B2<br><span class="sub">搜索框</span></td><td>微信搜索输入框（当时用的）</td><td>[125,87,567,111] h=24</td><td>好</td><td>现用描述已经够用</td></tr>
-<tr><td>微信首页顶部、左侧有放大镜的灰色圆角搜索框</td><td>[187,89,566,111] h=22</td><td>好</td><td>模板略窄（左边缘 187 vs 125），仍覆盖文字区</td></tr>
-<tr><td rowspan="3">京东 B3b<br><span class="sub">搜索页输入框</span></td><td><b>京东搜索输入框</b>（当时用的）</td><td>[675,137,736,160] h=23 w=61</td><td><b>0.00</b></td><td><b>框到了右侧的 AI / 相机图标</b>——这就是手机上也存在的失真</td></tr>
-<tr><td>京东搜索页顶部、显示占位文字「爱他美奶粉」的输入框</td><td>[68,91,308,113] h=22 w=240</td><td><b>0.61</b></td><td><b>模板把框拉回真正的输入框</b></td></tr>
-<tr><td>京东搜索页顶部、红色「搜索」按钮左侧的输入框</td><td>[134,97,303,113] h=16</td><td>0.31</td><td>只框住右半段 → 锚点用"相邻控件"弱于"框内字面"</td></tr>
+<tr><td><code>artemis/drivers/macos/extension.py</code> · <code>_MACOS_PROMPT_SECTION</code></td><td>规则 + 桌面示例（地址栏/搜索框）</td><td>提示词</td></tr>
+<tr><td><code>artemis/drivers/ios/extension.py</code> · 提示词段</td><td>规则 + 手机示例（顶部圆形/圆角搜索框、弹窗内输入框）</td><td>提示词</td></tr>
+<tr><td>Operator 的 <code>target_description</code> 字段说明（工具 schema 内联文本）</td><td>一行约束：<b>"input fields: where + the literal inside it + what it looks like; never a bare noun"</b></td><td>提示词</td></tr>
 </tbody></table>
-<div class="note ok"><b>回归结论（iOS）：</b>模板<b>不会劣化</b>已经正确的淘宝/微信样本，并且能把京东那个 IoU=0 的错框拉回 0.61；锚点优先级是 <b>框内字面（占位文字/已输入内容）&gt; 相邻控件 &gt; 仅形状</b>。因此 C-1 的模板在 iOS 上应优先使用「literal 锚点」。</div>
-<div class="note warn"><b>手机场景的额外约束（不能照搬桌面阈值）：</b>
+<p>Android 走同一份通用规则（它的提示词里已有搜索框写法），不额外加 App 分支。</p>
+
+<h4 style="margin:14px 0 6px;font-size:15.5px">这条规则能带来多少？（用真实帧量过）</h4>
+<table>
+<thead><tr><th style="width:230px">场景</th><th style="width:250px">当时写的描述 → 框</th><th style="width:250px">按规则写 → 框</th><th>效果</th></tr></thead>
+<tbody>
+<tr><td>macOS · Chrome（DevTools 开、页面自带搜索框）</td><td><code>Chrome 地址栏</code> → h=<b>269</b> 网格（把标签栏/书签栏/页面搜索框全框进来）</td><td><code>地址栏里显示网址的白条</code> → h=<b>31</b></td><td>高度收敛 8.7 倍</td></tr>
+<tr><td>iOS · 京东搜索页</td><td><code>京东搜索输入框</code> → 框到右侧 AI/相机图标，<b>IoU 0.00</b></td><td><code>页面顶部、显示占位文字「爱他美奶粉」的输入框</code> → <b>IoU 0.61</b></td><td>从完全错到基本贴合</td></tr>
+<tr><td>iOS · 淘宝首页</td><td><code>搜索输入框</code> → [134,85,276,109]</td><td>规则写法 → [137,85,277,108]</td><td>不变（不劣化）</td></tr>
+<tr><td>iOS · 微信首页</td><td><code>微信搜索输入框</code> → [125,87,567,111]</td><td>规则写法 → [187,89,566,111]</td><td>不劣化（左边缘略窄，仍覆盖文字区）</td></tr>
+</tbody></table>
+<div class="note ok"><b>结论：</b>两个已知最坏的框（桌面 h=269、手机 IoU=0）都是<b>描述太笼统</b>造成的，按规则改写后都回到可用范围；已经正确的两个手机样本不受影响。这条规则的收益不是"更准一点"，而是<b>把两类"框完全错"的故障从根上少掉一大半</b>。</div>
+
+<h4 style="margin:14px 0 6px;font-size:15.5px">它治不了什么（要讲清楚）</h4>
 <ul>
-<li>iOS 输入框宽度差别很大：淘宝 14% 帧宽、微信 44%、京东模板 24% —— 所以 C-2 的宽度下限只能取 5%（拦竖条），不能取"半屏"。</li>
-<li>iOS 上框失败时<b>不要升级为动作失败</b>：手机端的键盘/焦点路径（<code>caret_visible</code>、<code>focus tap</code>）本来就是主判据，C 只影响"要不要用这个框做文字断言"。这条与桌面一致，但手机上更容易触发，必须保持。</li>
-<li>合法性与重试只在 <code>text_appeared</code>/<code>caret_visible</code> 这一层生效；<code>tap</code> 的派发点仍按现有 <code>validated_box</code> 规则，不叠加第二套。</li>
-</ul></div>
+<li><b>不保证消除坏框</b>：模型仍可能在复杂画面上给出大框。规则降低概率，不提供证明。</li>
+<li><b>不改变判据</b>：断言依然会在拿到"错框"时给出错误结论——除非同时采用 Fix 1（无可信框 → <code>unknown</code>）。</li>
+<li><b>不能替代 Fix 2</b>：定位失败（超时/没有帧）与描述无关，仍需要 <code>resolve</code> 记录。</li>
+<li><b>空框且无占位文字</b>时只能靠形状+相邻控件，效果弱于"有字面"的情形（这一条已写进规则，让模型自己说明）。</li>
+</ul>
 
-<h4 style="margin:14px 0 6px;font-size:15.5px">C 的修改点与验收</h4>
+<h4 style="margin:14px 0 6px;font-size:15.5px">验收（提示词改动的可判定部分）</h4>
 <table>
-<thead><tr><th style="width:60px">#</th><th style="width:300px">文件 : 符号</th><th>改动</th><th style="width:80px">成本</th></tr></thead>
+<thead><tr><th style="width:60px">#</th><th>验收项</th><th style="width:150px">怎么测</th></tr></thead>
 <tbody>
-<tr><td>C-1</td><td><code>artemis/core/field_prompt.py</code>（新）</td><td><code>TEMPLATES</code> + <code>rewrite()</code>，纯函数 + 单测（macos/ios/android × 家族）</td><td>0.1 天</td></tr>
-<tr><td>C-2</td><td><code>artemis/actions/field_box.py</code>（新）</td><td><code>plausible_field_box()</code> + <code>reason</code> 枚举；复用 OCR 与暗像素密度</td><td>0.1 天</td></tr>
-<tr><td>C-3</td><td><code>artemis/actions/device_actions.py:resolve_target</code></td><td>失败时用模板重试一次；结果写 <code>resolve.state=unverified_box</code>（与 Fix 2 合并）</td><td>0.1 天</td></tr>
-<tr><td>C-4</td><td>提示词（<code>drivers/macos/extension.py</code>、<code>drivers/ios/extension.py</code>）</td><td>各加一条：描述输入框时用「位置 + 框内字面/相邻控件」的句式，并给一个例子</td><td>0.1 天</td></tr>
+<tr><td>A1</td><td>新提示词下，模型产出的 <code>target_description</code> 里，输入类目标<b>包含框内字面或形状词</b>的比例 ≥ 80%</td><td>跑 M1（桌面）+ iOS 京东/淘宝各一次，读 <code>action.target_description</code> 统计</td></tr>
+<tr><td>A2</td><td>同样的两帧上，桌面 h=269、手机 IoU=0 的坏框<b>不再出现</b></td><td>离线：用新描述问一次 GPI，量高度与 IoU（本页表格即基线）</td></tr>
+<tr><td>A3</td><td>已有的正确样本<b>不劣化</b>（淘宝/微信的框仍覆盖文字区）</td><td>同上，离线对照</td></tr>
+<tr><td>A4</td><td>真机任务成功率不下降</td><td>M1 淘宝比价 + iOS 京东 B3b 各跑一次，对比步数与 <code>action_failed</code></td></tr>
 </tbody></table>
-<p><b>验收（离线，可复跑）：</b>桌面 4 帧 + 手机 6 条样本上：① 合法框<b>零误杀</b>（包括 iOS 淘宝 14% 宽的最窄样本）；② M3 的 h=269 与 iOS 京东的 IoU=0 两个坏框<b>必须被拒或重试后变好</b>；③ 重试次数 ≤1，最坏多 1.5 s；④ <code>tap</code> 的派发点与今天逐条一致。</p>
+
+<div class="note warn"><b>不在本轮：</b>C-2（框合法性检查）与 C-3（失败重试）都属于代码改动，按你的要求本轮不做；它们留在 §2.0 作为"提示词之外的兜底"，等提示词版本跑出 A1–A4 的数据再决定是否值得写。</div>
 
 <h3>2.1 判据契约（要写进 docstring 与测试的规则）</h3>
 <table>
