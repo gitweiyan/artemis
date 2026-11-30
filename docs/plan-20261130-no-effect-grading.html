@@ -95,7 +95,7 @@ a 要靠<b>状态判据</b>（框内有没有光标），b 要靠<b>细粒度变
 <table>
 <thead><tr><th style="width:300px">改动点</th><th>内容</th></tr></thead>
 <tbody>
-<tr><td>新增纯函数 <code>actions/effect.py::caret_in_box(frame, box)</code></td><td>复用 <code>actions/assertions.py</code> 的列向剖面（1–4 px 宽、竖跨 ≥55%、对比 ≥25 灰度），<b>不写第二套</b></td></tr>
+<tr><td>新增纯函数 <code>perception/caret.py::caret_in_box(frame, box, policy)</code></td><td>复用 <code>actions/assertions.py</code> 的列向剖面（1–4 px 宽、竖跨 ≥55%、对比 ≥25 灰度），<b>不写第二套</b></td></tr>
 <tr><td><code>adb.py::input_text</code></td><td>聚焦 tap 返回 <code>no_effect</code> 且框内有光标 → <b>继续键入</b>，记 <code>focus="already_focused"</code>，不算失败</td></tr>
 <tr><td><code>adb.py::click</code></td><td><code>no_effect</code> + 框内光标 → <code>effect="already_in_state"</code>，判成功</td></tr>
 <tr><td><code>ensure_focus_at_coords</code></td><td>把内层 tap 的 <code>crop_change</code> / <code>fine_change</code> 一路带上来（不再丢）</td></tr>

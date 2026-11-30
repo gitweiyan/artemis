@@ -41,7 +41,10 @@ from dataclasses import dataclass, field
 from io import BytesIO
 from typing import Any, Callable, Iterable, Sequence
 
-from PIL import Image, ImageChops, ImageStat
+from PIL import Image, ImageChops
+
+from artemis.perception.caret import MIN_CONTRAST as MIN_CARET_CONTRAST
+from artemis.perception.caret import caret_in_box
 
 __all__ = [
     "ASSERTION_RULES",
@@ -81,7 +84,8 @@ DEFAULT_OVERLAY_SHARE = 0.35
 DEFAULT_FLAT_TOLERANCE = 6
 #: A caret column must stand this far from the field's mean grey level (measured 2026-11-24:
 #: the assistive/typing caret reads 40+ levels away on every UI this rig has seen).
-DEFAULT_CARET_CONTRAST = 25
+#: Kept as an alias: the threshold now lives with the reading (``perception.caret``).
+DEFAULT_CARET_CONTRAST = MIN_CARET_CONTRAST  # alias: threshold now lives in perception.caret
 
 
 @dataclass(frozen=True)
@@ -276,58 +280,28 @@ def _overlay_absent(assertion: Assertion, before: bytes | None, after: bytes | N
 
 
 def _caret_visible(assertion: Assertion, before: bytes | None) -> AssertionResult:
-    """A thin, tall, polarity-neutral line inside the field means "this takes text".
+    """A thin, tall line inside the field means "this takes text" (delegates the reading).
 
-    One frame is enough: the caret blinks, so a single sample can miss the *dark* phase,
-    but "I can see a caret" is already a positive answer — using two frames only turns a
-    cheap read into a 100 ms wait. The mirror case (nothing visible) is answered
-    ``None`` rather than ``False``, because an off-phase blink is not "not focused".
+    The pixels are read in one place (``perception.caret``) so the action layer and this
+    assertion cannot disagree about what a caret looks like. ``lenient`` here on purpose:
+    an assertion is positive evidence, so a 1 px line is still worth reporting; the action
+    layer's "accept this action as done" check uses ``strict``.
     """
 
-    if before is None:
-        return AssertionResult(assertion.kind, None, {"reason": "no frame"})
-    crop = _crop(before, assertion.box)
-    if crop is None:
-        return AssertionResult(assertion.kind, None, {"reason": "box outside the frame"})
-    pixels = crop.load()
-    width, height = crop.size
-    if width < 3 or height < 8:
-        return AssertionResult(assertion.kind, None, {"reason": "box too small"})
-    columns = []
-    for x in range(width):
-        total = 0
-        for y in range(height):
-            total += pixels[x, y]
-        columns.append(total / height)
-    baseline = sum(columns) / width
-    best = None
-    x = 0
-    while x < width:
-        if abs(columns[x] - baseline) < DEFAULT_CARET_CONTRAST:
-            x += 1
-            continue
-        start, brighter = x, columns[x] > baseline
-        while (
-            x < width
-            and abs(columns[x] - baseline) >= DEFAULT_CARET_CONTRAST
-            and (columns[x] > baseline) == brighter
-        ):
-            x += 1
-        end = x - 1
-        if end - start + 1 > 4:
-            continue
-        tall = 0
-        for y in range(height):
-            for cx in range(start, end + 1):
-                if abs(pixels[cx, y] - baseline) >= DEFAULT_CARET_CONTRAST:
-                    tall += 1
-                    break
-        if tall / height >= 0.55:
-            contrast = abs(columns[start] - baseline)
-            best = (end - start + 1, round(contrast, 1)) if best is None else max(best, (end - start + 1, round(contrast, 1)))
-    if best is None:
-        return AssertionResult(assertion.kind, None, {"caret_width_px": 0, "reason": "no line (caret may be in its dark phase)"})
-    return AssertionResult(assertion.kind, True, {"caret_width_px": best[0], "contrast": best[1]})
+    reading = caret_in_box(before, assertion.box, policy="lenient")
+    if reading.visible:
+        return AssertionResult(
+            assertion.kind,
+            True,
+            {"caret_width_px": reading.width_px, "contrast": reading.contrast},
+        )
+    if reading.state == "absent":
+        return AssertionResult(
+            assertion.kind,
+            None,
+            {"caret_width_px": 0, "reason": reading.reason},
+        )
+    return AssertionResult(assertion.kind, None, {"reason": reading.reason})
 
 
 def _foreground_is(assertion: Assertion, foreground: Any) -> AssertionResult:
