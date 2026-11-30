@@ -152,6 +152,31 @@ async def exec_action(
     # structured incident. Record it on the action item so the execution loop can open
     # the matching incident and the trace keeps the evidence. Platforms that report
     # nothing leave the action item byte-identical to before.
+    # Where the action actually went, and whether the locator confirmed it (F2-1).
+    # ``_execute_device_action`` computes all of this and Flash already records it
+    # (``flash/runner.py:816-830``); the Pro path used to drop it here, so a run's trace
+    # could say "coordinates: [500, 90]" while the click went to [476, 132] with nothing
+    # to compare against. Measured on session c9321e6c: 0/113 action records carried
+    # ``target_semantics`` / ``target_coordinates`` / ``target_unverified``.
+    semantics = metadata.get("target_semantics")
+    if isinstance(semantics, dict) and semantics:
+        action_item["target_semantics"] = dict(semantics)
+    dispatched = metadata.get("target_coordinates")
+    if (
+        isinstance(dispatched, (list, tuple))
+        and len(dispatched) == 2
+        and all(isinstance(value, (int, float)) for value in dispatched)
+    ):
+        action_item["target_coordinates"] = [int(dispatched[0]), int(dispatched[1])]
+    if metadata.get("target_unverified"):
+        # The locator could not confirm the target: the coordinates are the model's own
+        # estimate. Flash records it too; the field is what makes the two profiles
+        # comparable instead of one being silently optimistic.
+        action_item["target_unverified"] = True
+    timings = metadata.get("action_timings")
+    if isinstance(timings, dict) and timings:
+        action_item["action_timings"] = dict(timings)
+
     action_item["action_state"] = metadata.get("action_state") or (
         "adapter_acknowledged" if ok else "unknown"
     )

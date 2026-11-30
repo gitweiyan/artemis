@@ -1213,3 +1213,108 @@ def test_a_refused_action_records_no_shadow_verdict(monkeypatch):
     assert recorded, "the action record must still be written"
     assert recorded[0]["shadow_skipped"] == "precondition_refused"
     assert "assertions_shadow" not in recorded[0]
+
+
+# --- F2-1: the coordinate the action actually used must reach the record ---------------
+
+
+@pytest.mark.asyncio
+async def test_exec_action_keeps_where_the_action_went():
+    """Flash records these four; the Pro path used to drop them (session c9321e6c: 0/113).
+
+    Without them a trace can only say "the model asked for [500, 90]", never "the click
+    went to [476, 132] on the locator's answer" — and a locator failure leaves no mark at
+    all.
+    """
+    from artemis.agents.validator.action_execution import exec_action
+
+    class _Service:
+        async def execute(self, name, args, tool_call_id="", state=None, **kwargs):
+            return ToolExecutionResult(
+                tool_call_id=tool_call_id,
+                tool_name=name,
+                status="success",
+                text_summary="Tapped at [476, 132] (normalized).",
+                metadata={
+                    "action_state": "adapter_acknowledged",
+                    "target_coordinates": [476, 132],
+                    "target_semantics": {
+                        "kind": "point",
+                        "target_description": "地址栏里显示网址的白条",
+                        "locate_anything": {
+                            "source": "locate-anything",
+                            "point": [476, 132],
+                            "box": [118, 107, 858, 138],
+                            "elapsed_ms": 1421,
+                        },
+                    },
+                    "action_timings": {"locate_ms": 1421.0, "dispatch_ms": 2180.0},
+                },
+            )
+
+    ctx = SimpleNamespace(device=SimpleNamespace(device_width=1080, device_height=2400))
+    item = {
+        "action": "tap",
+        "normalized_coordinates": [500, 90],
+        "coordinates": [540, 216],
+        "target_description": "地址栏里显示网址的白条",
+    }
+
+    ok, _error = await exec_action(ctx, _Service(), item)
+
+    assert ok is True
+    assert item["target_coordinates"] == [476, 132], "the dispatched point, not the model's"
+    assert item["target_semantics"]["locate_anything"]["box"] == [118, 107, 858, 138]
+    assert item["action_timings"]["locate_ms"] == 1421.0
+    assert "target_unverified" not in item, "a locator-confirmed target is not unverified"
+
+
+@pytest.mark.asyncio
+async def test_exec_action_marks_an_unconfirmed_target():
+    """The crash-vs-guess distinction has to survive into the record."""
+
+    from artemis.agents.validator.action_execution import exec_action
+
+    class _Service:
+        async def execute(self, name, args, tool_call_id="", state=None, **kwargs):
+            return ToolExecutionResult(
+                tool_call_id=tool_call_id,
+                tool_name=name,
+                status="success",
+                text_summary="Tapped at [500, 90] (normalized). Target was NOT verified.",
+                metadata={
+                    "target_unverified": True,
+                    "target_semantics": {
+                        "locate_anything": {"error": "cooling down after repeated failures"}
+                    },
+                },
+            )
+
+    ctx = SimpleNamespace(device=SimpleNamespace(device_width=1080, device_height=2400))
+    item = {"action": "tap", "normalized_coordinates": [500, 90], "coordinates": [540, 216]}
+
+    await exec_action(ctx, _Service(), item)
+
+    assert item["target_unverified"] is True
+    assert "cooling down" in item["target_semantics"]["locate_anything"]["error"]
+
+
+@pytest.mark.asyncio
+async def test_exec_action_does_not_invent_coordinate_fields():
+    """Android's executor says nothing about a locator: the record stays as it was."""
+
+    from artemis.agents.validator.action_execution import exec_action
+
+    class _Service:
+        async def execute(self, name, args, tool_call_id="", state=None, **kwargs):
+            return ToolExecutionResult(
+                tool_call_id=tool_call_id, tool_name=name, status="success", text_summary="ok"
+            )
+
+    ctx = SimpleNamespace(device=SimpleNamespace(device_width=1080, device_height=2400))
+    item = {"action": "tap", "normalized_coordinates": [500, 500], "coordinates": [540, 1200]}
+
+    await exec_action(ctx, _Service(), item)
+
+    for key in ("target_semantics", "target_coordinates", "target_unverified", "action_timings"):
+        assert key not in item
