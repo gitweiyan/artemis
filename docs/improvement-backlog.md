@@ -491,7 +491,7 @@ I2 是本轮新出现的**验证缺口**，不是设计问题，不应与新能�
 
 | 项 | 内容 | 状态 |
 |---|---|---|
-| I1 | **`no_effect` 分级，范围收窄到"聚焦 tap 打在已聚焦目标上"**（第五次提出：§15 I3、§16、§17 I1、§18 I1）：点击前先读目标框 caret，有光标则跳过聚焦 tap；无法预读时 `no_effect` + 框内可信光标 → 判 `already_in_state`。**不改变其它 `no_effect` 的语义**。证据（2026-11-27 二次核对）：11 次 `no_effect` 中只有 **4 次**可证伪为误判（同帧 `caret_visible=true`，step 17/24/54/64），另 7 次画面确实未变、判定正确；4 次误判成本约 50 s（本轮 4%） | ⏳ 待决策 |
+| I1 | **`no_effect` 分级**（方案：[`docs/plan-20261130-no-effect-grading.html`](plan-20261130-no-effect-grading.html)，含现状链路、阈值示意与判定树）；范围收窄到"聚焦 tap 打在已聚焦目标上"（第五次提出：§15 I3、§16、§17 I1、§18 I1）：点击前先读目标框 caret，有光标则跳过聚焦 tap；无法预读时 `no_effect` + 框内可信光标 → 判 `already_in_state`。**不改变其它 `no_effect` 的语义**。证据（2026-11-27 二次核对）：11 次 `no_effect` 中只有 **4 次**可证伪为误判（同帧 `caret_visible=true`，step 17/24/54/64），另 7 次画面确实未变、判定正确；4 次误判成本约 50 s（本轮 4%） | ⏳ 待决策 |
 | I2 | **Pro 的"无进展预算"（按 subgoal 计，不按目标计）**：把 `NoOpTracker` 的判据搬进 `run_validation_loop`，但计数口径为"同一 subgoal 内连续 K 步没有进展事件（新成功动作 + 画面变化 / milestone 打勾）"，K 耗尽即停并要求 blocked。**初版按 `target_description` 计数的方案已否**：本轮重试全在**不同**目标上，按目标计数一次都不会触发 | ⏳ 待决策 |
 | I3 | **基线用例的连通性预检**：M 系列开跑前用 `curl -sS -m 5` 确认目标可达；M3 默认站点改为可达站点或 `file://` fixture | ⏳ 待决策 |
 | I4 | **目标同一性判据**：goal 含明确主机时，Checker 通过条件必须包含"最终 URL 主机 == 目标主机"；存档/镜像/翻译域必须判 `inconclusive` | ⏳ 待决策 |
