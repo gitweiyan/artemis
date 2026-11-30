@@ -497,7 +497,7 @@ I2 是本轮新出现的**验证缺口**，不是设计问题，不应与新能�
 | I4 | **目标同一性判据**：goal 含明确主机时，Checker 通过条件必须包含"最终 URL 主机 == 目标主机"；存档/镜像/翻译域必须判 `inconclusive` | ⏳ 待决策 |
 | I5 | **阻塞退出条件**：同一 URL 连续 2 次加载失败 + 明确网络错误码 → `report_task_status(blocked)`（与 §16 I10 合并） | ⏳ 待决策 |
 | I6 | **宿主 shell 边界**：host==target 时默认禁止 `manage_app(Terminal)` 与向其键入命令（或登记为 ADR-021 `risky` 项，需显式授权）。本轮实际执行了 `curl`/`grep` | ⏳ 待决策 |
-| I7 | **断言证据链三件套**（视觉复核新增，见 `reports/视觉问题-20261127-输入框与grounding.html`）：① 无可信框来源（`grounding_box`/`ocr_line`）→ `text_appeared` 返回 `unknown`，禁止全宽横带；② 必须有 before 基线（before 无、after 有才算 appeared）；③ 定位失败写进动作记录 `resolve.state/reason` 并计降级。历史口径：31 条 `text_appeared` 里 22 条 False、其中 **18 条动作其实成功** | ⏳ 待决策 |
+| I7 | **断言证据链三件套**（实施方案：[`docs/plan-20261127-evidence-chain-fix.html`](plan-20261127-evidence-chain-fix.html)，含三张流程图与影响评估）（视觉复核新增，见 `reports/视觉问题-20261127-输入框与grounding.html`）：① 无可信框来源（`grounding_box`/`ocr_line`）→ `text_appeared` 返回 `unknown`，禁止全宽横带；② 必须有 before 基线（before 无、after 有才算 appeared）；③ 定位失败写进动作记录 `resolve.state/reason` 并计降级。历史口径：31 条 `text_appeared` 里 22 条 False、其中 **18 条动作其实成功** | ⏳ 待决策 |
 | K1–K3 | 沉淀候选（基线前先验可达 / `no_effect` 判别树 / host==target 的 shell 边界） | ⏳ 未沉淀 |
 
 **取证工具（2026-11-27）**：本节的视觉证据由 `uv run python tools/visual_cases.py --session c9321e6c --preset m3 --out reports/视觉问题-20261127-输入框与grounding.html` 生成（渲染层在 skill `writing-run-retrospectives/tools/visual_case_report.py`，本仓库只留采集适配器）。
