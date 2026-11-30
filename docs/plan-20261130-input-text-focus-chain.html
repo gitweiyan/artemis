@@ -1,0 +1,227 @@
+<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>input_text 的聚焦链路：现状 vs 改后</title>
+<style>
+:root{--ink:#0f172a;--muted:#64748b;--line:#e2e8f0;--bad:#c1121f;--badbg:#fef2f2;--ok:#15803d;--okbg:#f0fdf4}
+*{box-sizing:border-box}
+body{margin:0;background:#f1f3f6;color:var(--ink);font:16px/1.7 -apple-system,"PingFang SC",sans-serif}
+.wrap{max-width:1080px;margin:0 auto;padding:30px 20px 70px}
+h1{font-size:25px;margin:0 0 6px}
+.sub{color:var(--muted);font-size:13.5px}
+section{background:#fff;border:1px solid var(--line);border-radius:16px;padding:22px 26px;margin-top:20px}
+h2{font-size:20px;margin:0 0 12px;padding-bottom:8px;border-bottom:1px solid var(--line)}
+h3{font-size:16px;margin:16px 0 8px}
+table{width:100%;border-collapse:collapse;font-size:14px;margin:8px 0}
+th,td{border:1px solid var(--line);padding:7px 9px;text-align:left}
+th{background:#f8fafc}
+code{background:#eef2ff;border-radius:4px;padding:1px 5px;font-size:12.8px}
+.diagram{background:#fbfcfe;border:1px solid var(--line);border-radius:12px;padding:10px 8px;margin:10px 0}
+.lead{background:var(--badbg);border-left:5px solid var(--bad);border-radius:10px;padding:13px 15px;font-size:15px}
+.ok{background:var(--okbg);border-left:5px solid var(--ok);border-radius:10px;padding:13px 15px;font-size:15px}
+footer{margin-top:20px;color:var(--muted);font-size:12.5px}
+</style></head><body><div class="wrap">
+
+<h1><code>input_text</code> 的聚焦链路：现状 vs 改后</h1>
+<div class="sub">artemis · 2026-11-30 · 一个「输入文本」动作内部的三步：聚焦 → 清空 → 键入</div>
+
+<section>
+<h2>1 · 现状链路</h2>
+<div class="lead">一个 <code>input_text</code> 不是「一次点击」：它内部先自己点一下输入框。
+这一步在本机台<b>必然发生</b>（没有 UI 树可查「是否已聚焦」），而它是否算成功用的是<b>「画面变没变」</b>——
+聚焦本来就可能不产生变化，于是<b>失败发生在键入之前，文本一个字符都没进去</b>。</div>
+
+<div class="diagram">
+<svg viewBox="0 0 1120 700" width="100%" role="img">
+<defs><marker id="a1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#94a3b8"/></marker></defs>
+
+<rect x="250" y="14" width="420" height="46" rx="10" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.6"/>
+<text x="460" y="34" text-anchor="middle" font-size="14.5" font-weight="600">Operator：focus_and_input_text</text>
+<text x="460" y="52" text-anchor="middle" font-size="12" fill="#64748b">target=[grid] · text="AirPods Pro"</text>
+
+<line x1="460" y1="60" x2="460" y2="84" stroke="#94a3b8" stroke-width="1.7" marker-end="url(#a1)"/>
+
+<rect x="250" y="86" width="420" height="46" rx="10" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.6"/>
+<text x="460" y="106" text-anchor="middle" font-size="14.5" font-weight="600">预检 → 定位 → 派发</text>
+<text x="460" y="124" text-anchor="middle" font-size="12" fill="#64748b">actuator: AdbActuator.input_text</text>
+
+<line x1="460" y1="132" x2="460" y2="156" stroke="#94a3b8" stroke-width="1.7" marker-end="url(#a1)"/>
+
+<rect x="250" y="158" width="420" height="54" rx="10" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.6"/>
+<text x="460" y="178" text-anchor="middle" font-size="14.5" font-weight="600">① 准备文本 + 焦点守卫</text>
+<text x="460" y="196" text-anchor="middle" font-size="12" fill="#64748b">text_input.prepare(text) · foreground_app() / contains(grid)</text>
+
+<line x1="460" y1="212" x2="460" y2="236" stroke="#94a3b8" stroke-width="1.7" marker-end="url(#a1)"/>
+
+<rect x="250" y="238" width="420" height="50" rx="10" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.6"/>
+<text x="460" y="258" text-anchor="middle" font-size="14.5" font-weight="600">② grid → 设备像素</text>
+<text x="460" y="276" text-anchor="middle" font-size="12" fill="#64748b">x, y = _to_px(nx, ny)</text>
+
+<line x1="460" y1="288" x2="460" y2="312" stroke="#94a3b8" stroke-width="1.7" marker-end="url(#a1)"/>
+
+<rect x="250" y="314" width="420" height="76" rx="10" fill="#fef2f2" stroke="#e04b4b" stroke-width="1.6"/>
+<text x="460" y="336" text-anchor="middle" font-size="14.5" font-weight="600" fill="#7f1010">③ ensure_focus_at_coords(x, y)</text>
+<text x="460" y="356" text-anchor="middle" font-size="12" fill="#7f1010">先问 UI 树：under[x,y] 已聚焦？</text>
+<text x="460" y="374" text-anchor="middle" font-size="12" fill="#7f1010">本机台没有 UI 树（ui_elements 恒为 []）→ 一定是「点一下」</text>
+
+<line x1="460" y1="390" x2="460" y2="414" stroke="#94a3b8" stroke-width="1.7" marker-end="url(#a1)"/>
+
+<rect x="250" y="416" width="420" height="62" rx="10" fill="#fef2f2" stroke="#e04b4b" stroke-width="1.6"/>
+<text x="460" y="438" text-anchor="middle" font-size="14.5" font-weight="600" fill="#7f1010">④ tap_at → 驱动判「有没变化」</text>
+<text x="460" y="458" text-anchor="middle" font-size="12" fill="#7f1010">verify_effect：240×240 内 ≥1% 或整帧 ≥1%；聚焦只有 1–4 px 光标</text>
+
+<line x1="380" y1="478" x2="300" y2="502" stroke="#94a3b8" stroke-width="1.7" marker-end="url(#a1)"/>
+<line x1="540" y1="478" x2="620" y2="502" stroke="#94a3b8" stroke-width="1.7" marker-end="url(#a1)"/>
+
+<rect x="80" y="504" width="300" height="60" rx="10" fill="#fef2f2" stroke="#e04b4b" stroke-width="1.6"/>
+<text x="230" y="526" text-anchor="middle" font-size="13.5" font-weight="600" fill="#7f1010">失败分支（今天走的就是这条）</text>
+<text x="230" y="544" text-anchor="middle" font-size="12" fill="#7f1010">return 「Error focusing element…」</text>
+<text x="230" y="560" text-anchor="middle" font-size="12" fill="#7f1010">清空 / 键入都不执行</text>
+
+<rect x="460" y="504" width="300" height="60" rx="10" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.6"/>
+<text x="610" y="526" text-anchor="middle" font-size="13.5" font-weight="600">成功分支（几乎走不到）</text>
+<text x="610" y="544" text-anchor="middle" font-size="12" fill="#64748b">sleep 1 s → erase_text → type_text</text>
+
+<text x="800" y="330" font-size="12.5" font-weight="700" fill="#c1121f">问题 1</text>
+<text x="800" y="350" font-size="11.5" fill="#7f1010">没有 UI 树就没有「已聚焦」这条捷径，</text>
+<text x="800" y="366" font-size="11.5" fill="#7f1010">每次都点一次——即使上一步刚点过。</text>
+
+<text x="800" y="432" font-size="12.5" font-weight="700" fill="#c1121f">问题 2</text>
+<text x="800" y="452" font-size="11.5" fill="#7f1010">用「画面变没变」判断「聚焦成功」；</text>
+<text x="800" y="468" font-size="11.5" fill="#7f1010">而聚焦本来就可能不产生变化。</text>
+
+<text x="800" y="520" font-size="12.5" font-weight="700" fill="#c1121f">问题 3</text>
+<text x="800" y="540" font-size="11.5" fill="#7f1010">失败在键入之前 → 文本一个字符没进去，</text>
+<text x="800" y="556" font-size="11.5" fill="#7f1010">错误却写成「聚焦失败」。</text>
+
+<rect x="80" y="596" width="960" height="58" rx="10" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.6"/>
+<text x="560" y="618" text-anchor="middle" font-size="13.5" font-weight="600">顺带：④ 的 crop_change 也没传上来</text>
+<text x="560" y="638" text-anchor="middle" font-size="12" fill="#64748b">ensure_focus_at_coords 只 return 一句字符串 → 记录里 action_metrics = None，复盘看不出「变了多少」</text>
+</svg>
+</div>
+
+<h3>对应的代码位置</h3>
+<table>
+<thead><tr><th style="width:330px">位置</th><th>作用</th></tr></thead>
+<tbody>
+<tr><td><code>mcp/actuators/adb.py:219</code> <code>input_text</code></td><td>动作入口：准备文本 → 焦点守卫 → 转像素 → 聚焦 → 清空 → 键入</td></tr>
+<tr><td><code>mcp/actuators/adb.py:79</code> <code>ensure_focus_at_coords</code></td><td>先问 <code>controller.get_ui_elements()</code>；UVC/HID 驱动的 <code>ui_elements</code> 恒为 <code>[]</code>（<code>drivers/uvc_hid.py:253</code>）→ 永远走「点一下」</td></tr>
+<tr><td><code>safety/pixel.py:92</code> <code>verify_effect</code></td><td>点击成功的判据：目标 240×240 内 ≥1% 或整帧 ≥1%</td></tr>
+<tr><td><code>mcp/actuators/adb.py:261-268</code></td><td><code>if err: return ActionResult.failure(...)</code> —— 清空与键入都不执行，<code>metrics</code> 也没带上</td></tr>
+</tbody></table>
+</section>
+
+<section>
+<h2>2 · 改后的链路</h2>
+<div class="ok">核心改动一句话：<b>把「聚焦成功」的定义从「画面变了」换成「框里有光标」</b>，并且<b>点之前先读一次光标</b>——
+已经聚焦就一次都不点。</div>
+
+<div class="diagram">
+<svg viewBox="0 0 1120 720" width="100%" role="img">
+<defs><marker id="a2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#94a3b8"/></marker></defs>
+
+<rect x="250" y="14" width="420" height="44" rx="10" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.6"/>
+<text x="460" y="42" text-anchor="middle" font-size="14" font-weight="600">input_text 进入 actuator</text>
+<line x1="460" y1="58" x2="460" y2="80" stroke="#94a3b8" stroke-width="1.7" marker-end="url(#a2)"/>
+
+<rect x="250" y="82" width="420" height="58" rx="10" fill="#eff6ff" stroke="#9db4f0" stroke-width="1.6"/>
+<text x="460" y="104" text-anchor="middle" font-size="14" font-weight="600">① 先读一次：框里有光标吗？</text>
+<text x="460" y="122" text-anchor="middle" font-size="11.5" fill="#1e3a8a">caret_in_box(latest_screenshot, target_box)</text>
+<text x="460" y="136" text-anchor="middle" font-size="11.5" fill="#1e3a8a">纯 PIL 列向剖面 · 不点、不抓帧 · ≈5 ms</text>
+
+<line x1="400" y1="140" x2="300" y2="168" stroke="#94a3b8" stroke-width="1.7" marker-end="url(#a2)"/>
+<line x1="520" y1="140" x2="620" y2="168" stroke="#94a3b8" stroke-width="1.7" marker-end="url(#a2)"/>
+<text x="330" y="158" font-size="11.5" fill="#15803d">有光标</text>
+<text x="560" y="158" font-size="11.5" fill="#b45309">没有</text>
+
+<rect x="90" y="170" width="330" height="58" rx="10" fill="#f0fdf4" stroke="#bbf7d0" stroke-width="1.6"/>
+<text x="255" y="192" text-anchor="middle" font-size="13.5" font-weight="600" fill="#14532d">跳过聚焦点击</text>
+<text x="255" y="210" text-anchor="middle" font-size="11.5" fill="#14532d">focus = already_focused · 一次点击都不发</text>
+
+<rect x="500" y="170" width="330" height="58" rx="10" fill="#fffbeb" stroke="#fde68a" stroke-width="1.6"/>
+<text x="665" y="192" text-anchor="middle" font-size="13.5" font-weight="600" fill="#7c2d12">点一次（幂等）</text>
+<text x="665" y="210" text-anchor="middle" font-size="11.5" fill="#7c2d12">tap_at(x, y) → 再抓一帧</text>
+
+<line x1="255" y1="228" x2="255" y2="256" stroke="#94a3b8" stroke-width="1.7" marker-end="url(#a2)"/>
+<line x1="665" y1="228" x2="665" y2="256" stroke="#94a3b8" stroke-width="1.7" marker-end="url(#a2)"/>
+
+<rect x="90" y="258" width="330" height="62" rx="10" fill="#eff6ff" stroke="#9db4f0" stroke-width="1.6"/>
+<text x="255" y="280" text-anchor="middle" font-size="13.5" font-weight="600">② 再读一次（同一判据）</text>
+<text x="255" y="298" text-anchor="middle" font-size="11.5" fill="#1e3a8a">有光标 → focused；或 fine_change ≥ 阈值 → focused</text>
+
+<rect x="500" y="258" width="330" height="62" rx="10" fill="#fffbeb" stroke="#fde68a" stroke-width="1.6"/>
+<text x="665" y="280" text-anchor="middle" font-size="13.5" font-weight="600" fill="#7c2d12">重试一次（只限聚焦）</text>
+<text x="665" y="298" text-anchor="middle" font-size="11.5" fill="#7c2d12">仍无光标且无变化 → 才判失败</text>
+
+<line x1="255" y1="320" x2="255" y2="348" stroke="#94a3b8" stroke-width="1.7" marker-end="url(#a2)"/>
+<line x1="665" y1="320" x2="665" y2="348" stroke="#94a3b8" stroke-width="1.7" marker-end="url(#a2)"/>
+
+<rect x="90" y="350" width="330" height="56" rx="10" fill="#f0fdf4" stroke="#bbf7d0" stroke-width="1.6"/>
+<text x="255" y="372" text-anchor="middle" font-size="13.5" font-weight="600" fill="#14532d">③ 清空 + 键入</text>
+<text x="255" y="390" text-anchor="middle" font-size="11.5" fill="#14532d">erase_text() → type_text(text)</text>
+
+<rect x="500" y="350" width="330" height="56" rx="10" fill="#fef2f2" stroke="#e04b4b" stroke-width="1.6"/>
+<text x="665" y="372" text-anchor="middle" font-size="13.5" font-weight="600" fill="#7f1010">失败（保持今天的行为）</text>
+<text x="665" y="390" text-anchor="middle" font-size="11.5" fill="#7f1010">no_effect + metrics 全部带上来</text>
+
+<line x1="255" y1="406" x2="255" y2="436" stroke="#94a3b8" stroke-width="1.7" marker-end="url(#a2)"/>
+<rect x="90" y="438" width="330" height="50" rx="10" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.6"/>
+<text x="255" y="460" text-anchor="middle" font-size="13" font-weight="600">结果：effect = already_focused / focused</text>
+<text x="255" y="478" text-anchor="middle" font-size="11.5" fill="#64748b">metrics: crop_change / fine_change / caret</text>
+
+<rect x="90" y="530" width="940" height="60" rx="10" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.6"/>
+<text x="560" y="552" text-anchor="middle" font-size="13.5" font-weight="600">同一套判据也用在 click 上</text>
+<text x="560" y="572" text-anchor="middle" font-size="12" fill="#64748b">click 命中后若框里有光标 → effect = already_in_state（判成功，但在记录里标出来）</text>
+
+<rect x="90" y="606" width="940" height="60" rx="10" fill="#fdf2f8" stroke="#f5c2c7" stroke-width="1.6"/>
+<text x="560" y="628" text-anchor="middle" font-size="13.5" font-weight="600">三个开关</text>
+<text x="560" y="648" text-anchor="middle" font-size="12" fill="#64748b">ARTEMIS_FOCUS_PRESCAN · ARTEMIS_FINE_EFFECT · ARTEMIS_FOCUS_RETRY —— 全关 = 今天的行为</text>
+</svg>
+</div>
+
+<h3>与今天的三点差别</h3>
+<ol style="margin:6px 0 6px 22px;font-size:14.5px">
+<li><b>判据换了</b>：从「画面变了多少」换成「框里有没有光标」——后者才是"能不能键入"的定义；</li>
+<li><b>有光标就不点</b>：少一次点击、少 1 秒 <code>sleep</code>，也少一次"点了却没变化"的失败机会；</li>
+<li><b>失败只在真的没聚焦时发生</b>：键入不再被聚焦判据误伤；内层 <code>crop_change / fine_change</code> 一路带到记录里。</li>
+</ol>
+
+<h3>三个新增判据分别救哪一类</h3>
+<table>
+<thead><tr><th style="width:180px">情形</th><th style="width:190px">今天的结论</th><th>改后</th></tr></thead>
+<tbody>
+<tr><td>点击前就有光标（16:37:13）</td><td>失败（crop = 0.0）</td><td><b>一次都不点</b> → <code>already_focused</code> → 直接键入</td></tr>
+<tr><td>没聚焦、点击成功（光标 1–4 px）</td><td>失败（&lt;1%）</td><td>再读一次有光标，或 <code>fine_change</code> 超阈 → <code>focused</code></td></tr>
+<tr><td>点了但没被接收（16:21:54）</td><td>失败（正确）</td><td>重试一次；仍无光标无变化 → 失败（<b>不洗白</b>）</td></tr>
+</tbody></table>
+</section>
+
+<section>
+<h2>3 · 改动点清单</h2>
+<table>
+<thead><tr><th style="width:300px">文件 : 函数</th><th>改什么</th><th style="width:100px">影响面</th></tr></thead>
+<tbody>
+<tr><td><code>actions/effect.py</code>（新）<code>caret_in_box</code></td><td>纯函数：框内 1–4 px 竖线、竖跨 ≥55%、与框均值差 ≥25 灰度；复用 <code>assertions</code> 里的剖面算法</td><td>新增</td></tr>
+<tr><td><code>mcp/actuators/adb.py::input_text</code></td><td>点之前先 <code>caret_in_box(latest_screenshot, target_box)</code>：有光标 → 跳过聚焦；无 → 点一次</td><td>行为</td></tr>
+<tr><td>同上</td><td>点之后再读一次；<code>crop_change / fine_change</code> 写进 <code>ActionResult.metrics</code></td><td>行为</td></tr>
+<tr><td><code>ensure_focus_at_coords</code></td><td>返回 <code>FocusResult(ok, reason, metrics)</code>，不再只返回字符串</td><td>接口（模块内）</td></tr>
+<tr><td><code>safety/pixel.py</code></td><td>新增 <code>fine_change(64×64)</code> 作为第三条「有变化」判据（原两条不变）</td><td>行为</td></tr>
+<tr><td><code>mcp/actuators/adb.py::click</code></td><td>命中后有光标 → <code>effect = already_in_state</code>（成功并记录）</td><td>行为</td></tr>
+</tbody></table>
+<p><b>不改：</b>预检与定位（刚修完）、ActionCode / ActionReceipt、incident 字符串表（契约 §7.2）、<code>swipe</code> 的语义。</p>
+</section>
+
+<section>
+<h2>4 · 验收</h2>
+<table>
+<thead><tr><th style="width:330px">项</th><th>目标</th></tr></thead>
+<tbody>
+<tr><td>回放 23 条历史 <code>no_effect</code></td><td>6 条聚焦失败 → 0；8 条小变化 → 成功；9 条零变化里只有带光标的翻绿</td></tr>
+<tr><td>真机同一京东任务 ×2</td><td><code>action_failed</code> 2 → 0–1；字段里真的出现 <code>AirPods Pro</code>（今天一个字符都没进去）</td></tr>
+<tr><td>误判闸门</td><td>惰性点击被判成功的数量 = 0（用「我的」tab 样本守住）</td></tr>
+<tr><td>开销</td><td>有光标时<b>少一次点击 + 少 1 s 等待</b>；无光标时多一次 <code>caret_in_box</code>（≈5 ms）</td></tr>
+</tbody></table>
+</section>
+
+<footer>证据：会话 <code>a83d2bc3</code>（16:37:13 那条 <code>input_text</code> 的 pre 帧上 <code>caret_visible = True</code>，4 px / 对比度 47）、
+<code>c9321e6c</code>、<code>c3f137cb</code>、<code>4091f5eb</code>；代码位置见 §1 与 §3；台账：<code>docs/improvement-backlog.md</code> §19 I1。</footer>
+</div></body></html>
