@@ -177,3 +177,14 @@ def test_the_spotlight_shortcut_names_the_tool_that_launches():
 
     assert "manage_app" in line
     assert "search" in line.lower()
+
+
+def test_the_ios_prompt_teaches_how_to_describe_an_input_field():
+    """Same rule on the phone, where the measured failure was `京东搜索输入框` -> IoU 0.00."""
+
+    extension = build_ios_extension(FakeControl(), sink=FakeSink())
+    body = "\n".join(section.body for section in extension.prompt_guidance.sections)
+
+    assert "Describing an input field" in body
+    assert "literal" in body and "shape" in body
+    assert "Never a bare noun" in body

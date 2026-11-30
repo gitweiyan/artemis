@@ -169,9 +169,16 @@ Direction = Literal["up", "down", "left", "right"]
 #: indexed list); a bare coordinate names nothing, so the model states what it is
 #: aiming at and that statement is recorded as ``target_description``.
 _TARGET_DESCRIPTION = (
-    "What the target is, in a few words (e.g. 'play button', 'search input',"
-    " 'video body'). REQUIRED when target is a coordinate pair; ignored for an"
-    " element index."
+    "What the target is. REQUIRED when target is a coordinate pair; ignored for an"
+    " element index. For a non-field control a few words are enough ('play button',"
+    " 'reload icon'). For an INPUT FIELD these three are mandatory: (1) where — the"
+    " surface and the bar ('in the search bar at the top of the page', 'inside the"
+    " dialog'), not just 'top'; (2) the literal visible inside it, quoted — the"
+    " placeholder or the text already typed ('showing 「Search products」'); if the box"
+    " is empty and has no placeholder, say so; (3) one shape or landmark ('white"
+    " rounded pill', 'grey rounded field with a magnifier on the left', 'single-line"
+    " box with an underline'). Never a bare noun: 'search box', 'address bar', 'input"
+    " field' and 'the input on top' describe a category, not a control."
 )
 
 

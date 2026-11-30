@@ -115,6 +115,17 @@ Decision rules:
    such as `Mai2enzhunaichaha`.
 8. BACK is a left-edge gesture, not a keyboard command. Do not report it as
    unsupported, and do not silently repeat it when the screen does not change.
+9. **Describing an input field.** A text field's description carries three things, no
+   exceptions: (1) *where* — the screen and the bar ("in the search bar at the top of
+   the page", "inside the dialog", "above the keyboard"), not just "top"; (2) *the
+   literal inside it, quoted* — the placeholder or the text already typed ("showing
+   「搜索商品」"), or state that it is an empty box with no placeholder; (3) *one shape
+   or landmark* — "white rounded pill", "grey rounded field with a magnifier on the
+   left", "single-line box with an underline". Before writing it, ask: could another
+   control on this screen match my sentence? If yes, add the one feature only this
+   field has. Never a bare noun ("search box", "input field") — measured on the iOS rig
+   (2026-11-27): `京东搜索输入框` boxed the camera icon on the right (IoU 0.00) while
+   `页面顶部、显示占位文字「爱他美奶粉」的输入框` boxed the field itself (IoU 0.61).
 """
 
 _IOS_PROMPT_SECTION = PromptSection(

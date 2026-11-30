@@ -278,3 +278,23 @@ def test_the_vocabulary_declares_fullscreen():
     from artemis.drivers.macos.extension import MACOS_VOCABULARY
 
     assert resolve_press_key("fullscreen", MACOS_VOCABULARY) == "ctrl+cmd+f"
+
+
+def test_the_prompt_teaches_how_to_describe_an_input_field():
+    """Neither the schema note nor a docstring changes what the Operator writes.
+
+    The locator answers in rectangles; a bare noun ("Chrome 地址栏") came back as a box
+    269 grid units tall that included the tab strip, the bookmarks bar and the page's own
+    search box, while the same frame with "地址栏里显示网址的白条" came back 31 units tall
+    (2026-11-27). The rule lives in the prompt, so the prompt is what gets pinned.
+    """
+
+    from artemis.drivers.macos.extension import build_macos_extension
+
+    body = "\n".join(
+        section.body for section in build_macos_extension(RecordingControl()).prompt_guidance.sections
+    )
+
+    assert "Describing an input field" in body
+    assert "where" in body and "literal" in body and "shape" in body
+    assert "Never a bare noun" in body

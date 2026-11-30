@@ -107,12 +107,25 @@ Rules that save turns:
    every installed source and a checkmark on the active one: read it, and if the state is
    already what the goal asks for, report the answer — do not press Escape and open the
    same menu again to re-confirm. A menu you opened yourself is a one-shot probe.
-10. `press_key(key="fullscreen")` is Cmd+Ctrl+F (Enter Full Screen). Use it when the app
+10. **Describing an input field.** When the target is a text field, the description
+   carries three things, no exceptions: (1) *where* — the surface and the bar ("in the
+   search bar at the top of the page", "inside the dialog"), not just "top"; (2) *the
+   literal inside it, quoted* — the placeholder or the text already typed ("showing
+   「Search products」"), or state that it is an empty box with no placeholder; (3) *one
+   shape or landmark* — "white rounded pill", "grey rounded field with a magnifier on
+   the left", "single-line box with an underline", "the white URL bar". Before writing
+   it, ask: could another control on this screen match my sentence? If yes, add the one
+   feature only this field has. Never a bare noun ("search box", "address bar", "input
+   field") — those describe a category, and on a busy screen the locator answers with a
+   whole region: `Chrome 地址栏` came back as a box 269 grid units tall that swallowed
+   the tab strip, the bookmarks bar and the page's own search box, while `地址栏里显示
+   网址的白条` came back 31 units tall (2026-11-27).
+11. `press_key(key="fullscreen")` is Cmd+Ctrl+F (Enter Full Screen). Use it when the app
    you are driving does not cover the screen: any *other* window still moving (a terminal
    printing output, a video, a clock) changes the frame between your observation and the
    click, and the driver then refuses the click as `screen_changed`. `launch_app` already
    goes full screen for you; this key is for apps you brought forward another way.
-11. When the goal is already satisfied, say so and end the turn. Every extra probe costs
+12. When the goal is already satisfied, say so and end the turn. Every extra probe costs
    a full turn (several seconds), and repeating a probe you already answered is the most
    common way a correct run gets stopped by the stagnation guard.""",
 )
