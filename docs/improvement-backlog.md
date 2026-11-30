@@ -497,7 +497,8 @@ I2 是本轮新出现的**验证缺口**，不是设计问题，不应与新能�
 | I4 | **目标同一性判据**：goal 含明确主机时，Checker 通过条件必须包含"最终 URL 主机 == 目标主机"；存档/镜像/翻译域必须判 `inconclusive` | ⏳ 待决策 |
 | I5 | **阻塞退出条件**：同一 URL 连续 2 次加载失败 + 明确网络错误码 → `report_task_status(blocked)`（与 §16 I10 合并） | ⏳ 待决策 |
 | I6 | **宿主 shell 边界**：host==target 时默认禁止 `manage_app(Terminal)` 与向其键入命令（或登记为 ADR-021 `risky` 项，需显式授权）。本轮实际执行了 `curl`/`grep` | ⏳ 待决策 |
-| I7 | **断言证据链三件套**（实施方案：[`docs/plan-20261127-evidence-chain-fix.html`](plan-20261127-evidence-chain-fix.html)，含三张流程图与影响评估）（视觉复核新增，见 `reports/视觉问题-20261127-输入框与grounding.html`）：① 无可信框来源（`grounding_box`/`ocr_line`）→ `text_appeared` 返回 `unknown`，禁止全宽横带；② 必须有 before 基线（before 无、after 有才算 appeared）；③ 定位失败写进动作记录 `resolve.state/reason` 并计降级。历史口径：31 条 `text_appeared` 里 22 条 False、其中 **18 条动作其实成功** | ⏳ 待决策 |
+| I7 | **断言证据链三件套**（实施方案：[`docs/plan-20261127-evidence-chain-fix.html`](plan-20261127-evidence-chain-fix.html)，含三张流程图与影响评估）（视觉复核新增，见 `reports/视觉问题-20261127-输入框与grounding.html`）：① 无可信框来源（`grounding_box`/`ocr_line`）→ `text_appeared` 返回 `unknown`，禁止全宽横带；② 必须有 before 基线（before 无、after 有才算 appeared）；③ 定位失败写进动作记录 `resolve.state/reason` 并计降级。历史口径：31 条 `text_appeared` 里 22 条 False、其中 **18 条动作其实成功** | **部分完成**（2026-11-30）：③ 已落地 —— `61b50b9`（F2-1 记录派发点/定位证据）、`b3e8813`（F2-2 七条早退带 reason + F2-3 `resolve` 块与 `resolution_unavailable` 降级）；①② 仍待决策 |
+| **I8** | **预检红点的坐标空间**（2026-11-30 新发现，已修复）：像素预检拿**设备像素**（iOS 1080×2400）画在**采集帧**（450×974）上，红点被画低 2.46 倍，于是预检以"红点在搜索历史行上"拒绝合法点击。修复：`precondition_pixel.frame_point()` 用 `normalized_coordinates` 按**各帧自身尺寸**换算，原图与实时帧分别算；TDD 4 条测试（`tests/unit/agents/test_precondition_pixel_space.py`），反向自证删换算即红 | ✅ 已完成（`5fbff3a`）· 真机验收 session `4091f5eb`：同场景预检拒绝 **4 → 0**，任务 6 步 / 158.8 s / Checker 4/4 |
 | K1–K3 | 沉淀候选（基线前先验可达 / `no_effect` 判别树 / host==target 的 shell 边界） | ⏳ 未沉淀 |
 
 **取证工具（2026-11-27）**：本节的视觉证据由 `uv run python tools/visual_cases.py --session c9321e6c --preset m3 --out reports/视觉问题-20261127-输入框与grounding.html` 生成（渲染层在 skill `writing-run-retrospectives/tools/visual_case_report.py`，本仓库只留采集适配器）。
@@ -505,3 +506,9 @@ I2 是本轮新出现的**验证缺口**，不是设计问题，不应与新能�
 **与既有台账的关系**：I1 是本项**第五次**提出；本轮初版曾称"11/12 次失败同源"，**交付后二次核对已更正**：真正的结构缺口是 §19 I2（Pro 完全没有 no-op/失败预算，`NoOpTracker` 只接在 Flash），而 I1 只是 4 次、约 50 s 的小项；
 I5 与 §16 I10（不可达判定）是同一项；I3/I4/I6 是本轮新出现的三类不同缺陷（环境前置、判据口径、宿主边界），不与既有条目合并；
 §16 I9②（守卫可观测性）本轮仍未落地——macOS 上守卫是激活的，但 0 次拒绝源于前台变化。
+
+**2026-11-30 追加（预检坐标空间 + iOS 回归）**
+
+- 现象：iOS 京东搜索页连续 4 次被像素预检拒绝，理由一致为"红点在搜索历史行上，不在搜索框里"；同一帧上按目标算的红点在搜索栏、按设备像素算的红点在历史行（图见 `reports/预检红点画错位置-20261130.html`）。
+- 根因：`precondition_pixel.py` 自 2026-09-28 首次导入起就没有帧/设备换算；`execution_loop` 传设备像素，`visualization.crop_and_annotate_target` 按帧尺寸裁剪。11-24 / 11-25 的 B3b 就已经各拒 4 / 5 次，只是当时没有图形证据（基线里那句"红点落在搜索历史区"就是它）。
+- 修复与验收：见 I8；真机 session `4091f5eb`（`accept-gate-space_PASS_2026-11-30T17-00-47`）6 步完成，答案"苹果蓝牙耳机 AirPods Pro 3（自营）¥1316.65"，`action_failed=2`（均为 `no_effect`，与预检无关）。
