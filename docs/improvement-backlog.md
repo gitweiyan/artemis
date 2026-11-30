@@ -499,6 +499,8 @@ I2 是本轮新出现的**验证缺口**，不是设计问题，不应与新能�
 | I6 | **宿主 shell 边界**：host==target 时默认禁止 `manage_app(Terminal)` 与向其键入命令（或登记为 ADR-021 `risky` 项，需显式授权）。本轮实际执行了 `curl`/`grep` | ⏳ 待决策 |
 | K1–K3 | 沉淀候选（基线前先验可达 / `no_effect` 判别树 / host==target 的 shell 边界） | ⏳ 未沉淀 |
 
+**取证工具（2026-11-27）**：本节的视觉证据由 `uv run python tools/visual_cases.py --session c9321e6c --preset m3 --out reports/视觉问题-20261127-输入框与grounding.html` 生成（渲染层在 skill `writing-run-retrospectives/tools/visual_case_report.py`，本仓库只留采集适配器）。
+
 **与既有台账的关系**：I1 是本项**第五次**提出；本轮初版曾称"11/12 次失败同源"，**交付后二次核对已更正**：真正的结构缺口是 §19 I2（Pro 完全没有 no-op/失败预算，`NoOpTracker` 只接在 Flash），而 I1 只是 4 次、约 50 s 的小项；
 I5 与 §16 I10（不可达判定）是同一项；I3/I4/I6 是本轮新出现的三类不同缺陷（环境前置、判据口径、宿主边界），不与既有条目合并；
 §16 I9②（守卫可观测性）本轮仍未落地——macOS 上守卫是激活的，但 0 次拒绝源于前台变化。
