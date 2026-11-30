@@ -189,6 +189,7 @@ async def _run_attempt(
     action_item: dict,
     state: State | None,
     attempt: int,
+    device_size: tuple[int, int] | None = None,
 ) -> tuple[bool, ValidationErrorCategory, str] | None:
     """Runs one pixel validation attempt.
 
@@ -215,7 +216,9 @@ async def _run_attempt(
     # differ from the original frame's (a rotated capture, a different downscale).
     live_bytes = base64.b64decode(live_screenshot_b64)
     _live_size = _image_size(live_bytes)
-    live_coords = (frame_point(action_item, _live_size) if _live_size else None) or current_coords
+    live_coords = (
+        frame_point(action_item, _live_size, device_size) if _live_size else None
+    ) or current_coords
     live_crop_bytes = visualization.crop_and_annotate_target(
         live_bytes, live_coords, crop_size=None, dot_radius=15
     )
@@ -302,7 +305,22 @@ def _image_size(image_bytes: bytes) -> tuple[int, int] | None:
         return None
 
 
-def frame_point(action_item: dict, frame_size: tuple[int, int]) -> list[int] | None:
+def _device_size(ctx) -> tuple[int, int] | None:
+    """The device's own pixel size, when the context knows it (``1080x2400`` on iOS)."""
+
+    device = getattr(ctx, "device", None)
+    width = getattr(device, "device_width", None)
+    height = getattr(device, "device_height", None)
+    if isinstance(width, int) and isinstance(height, int) and width > 0 and height > 0:
+        return width, height
+    return None
+
+
+def frame_point(
+    action_item: dict,
+    frame_size: tuple[int, int],
+    device_size: tuple[int, int] | None = None,
+) -> list[int] | None:
     """The action's target in **frame** pixels, or ``None`` when the item has no grid point.
 
     An action item speaks two spaces: ``normalized_coordinates`` (the agent's 0..1000 grid)
@@ -312,19 +330,35 @@ def frame_point(action_item: dict, frame_size: tuple[int, int]) -> list[int] | N
     low, so on 2026-11-30 the gate refused a valid search-bar tap with "the red dot sits on
     a search-history row" — true about the dot, false about the action.
 
-    The grid point is the only unambiguous description of the target, so it is preferred;
-    an item without one keeps the historical coordinates (the caller decides what to do).
+    The grid point is the only unambiguous description of the target, so it is preferred.
+    An item without one may still carry device pixels — the XML gate's self-heal pops
+    ``normalized_coordinates`` on purpose — and with the device size known those convert
+    exactly too. Without either, the answer is ``None`` rather than a guess.
     """
 
-    grid = action_item.get("normalized_coordinates")
-    if not (isinstance(grid, (list, tuple)) and len(grid) == 2):
-        return None
     width, height = frame_size
-    try:
-        x, y = float(grid[0]), float(grid[1])
-    except (TypeError, ValueError):
-        return None
-    return [round(x / 1000 * width), round(y / 1000 * height)]
+    grid = action_item.get("normalized_coordinates")
+    if isinstance(grid, (list, tuple)) and len(grid) == 2:
+        try:
+            x, y = float(grid[0]), float(grid[1])
+        except (TypeError, ValueError):
+            return None
+        return [round(x / 1000 * width), round(y / 1000 * height)]
+
+    pixel = action_item.get("coordinates")
+    if (
+        device_size
+        and isinstance(pixel, (list, tuple))
+        and len(pixel) == 2
+    ):
+        dev_w, dev_h = device_size
+        if dev_w and dev_h:
+            try:
+                x, y = float(pixel[0]), float(pixel[1])
+            except (TypeError, ValueError):
+                return None
+            return [round(x / dev_w * width), round(y / dev_h * height)]
+    return None
 
 
 async def validate_action_precondition_pixel(
@@ -364,7 +398,9 @@ async def validate_action_precondition_pixel(
     try:
         orig_bytes = base64.b64decode(pre_screenshot_b64)
         _orig_size = _image_size(orig_bytes)
-        orig_coords = (frame_point(action_item, _orig_size) if _orig_size else None) or orig_coords
+        orig_coords = (
+            frame_point(action_item, _orig_size, _device_size(ctx)) if _orig_size else None
+        ) or orig_coords
         logger.info(
             f"Pre-execution pixel validation: dot on the original frame at {orig_coords}"
             f" (grid {action_item.get('normalized_coordinates')},"
@@ -400,6 +436,7 @@ async def validate_action_precondition_pixel(
                 action_item,
                 state,
                 attempt,
+                _device_size(ctx),
             )
             if verdict is not None:
                 return verdict

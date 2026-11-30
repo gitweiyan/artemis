@@ -114,3 +114,24 @@ async def test_the_gate_annotates_the_original_frame_at_the_real_target(monkeypa
     assert drawn, "the gate must annotate the frame it is judging"
     assert drawn[0] == FRAME_PX, f"original frame dot was {drawn[0]}, expected {FRAME_PX}"
     assert drawn[-1] == FRAME_PX, f"live frame dot was {drawn[-1]}, expected {FRAME_PX}"
+
+
+# --- An item without a grid point (legacy record, or healed by the XML gate) -------------
+
+
+def test_a_legacy_item_is_converted_from_device_pixels():
+    """``normalized_coordinates`` can be absent: the XML self-heal pops it deliberately.
+
+    Such an item still carries device pixels, and drawing those on the frame is the same
+    2.46x error. With the device size known, the conversion is still exact.
+    """
+
+    action = {"coordinates": [540, 336], "coordinate_space": "pixel"}
+
+    assert precondition_pixel.frame_point(action, FRAME, device_size=DEVICE) == [225, 136]
+
+
+def test_a_legacy_item_without_a_device_size_has_no_frame_point():
+    """No grid, no device size: nothing to convert with, so say so (no guessing)."""
+
+    assert precondition_pixel.frame_point({"coordinates": [540, 336]}, FRAME) is None
