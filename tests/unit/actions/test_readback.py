@@ -255,3 +255,63 @@ def test_a_wrong_word_that_is_not_a_prefix_is_still_not_verified():
     result = readback(_replace(text="lanyaerji"), _frame(), ocr=lambda _c: "Lanyaerx")
 
     assert result.state == STATE_NOT_VERIFIED
+
+
+# --- OCR-feedback expansion: a box that stops inside the text gets one more chance -----------
+
+
+def _width_reader(reads: dict[int, tuple]):
+    """A reader keyed by crop width, so a test can script what expanding reveals."""
+
+    calls: list[int] = []
+
+    def _read(crop_bytes):
+        image = Image.open(io.BytesIO(crop_bytes))
+        calls.append(image.width)
+        for min_width in sorted(reads, reverse=True):
+            if image.width >= min_width:
+                return reads[min_width]
+        return reads[min(reads)]  # type: ignore[index]
+
+    return _read, calls
+
+
+def test_a_clipped_box_is_expanded_until_the_text_is_whole():
+    """Record 4 on the rig: box [68,93,325,113] stopped after "AirPodsPro", the field held
+    "AirPods Pro 2". Expanding the clipped side must recover the whole text."""
+
+    reader, calls = _width_reader({200: ("AirPodsPro 2", False, False), 0: ("AirPodsPro", False, True)})
+    item = _replace(text="AirPods Pro 2", target_box=[100, 400, 300, 500])
+    result = readback(item, _frame(size=(1000, 1000)), ocr=reader)
+
+    assert result.state == STATE_VERIFIED
+    assert len(calls) == 2, "one read, one expand"
+    assert result.as_dict()["expand_steps"] == 1
+    assert result.box[2] > 300, "the recorded box is the one that was actually read"
+
+
+def test_an_expansion_that_reveals_a_neighbour_is_not_trusted():
+    """Growing the crop can pull in the search button's label; that is a different text."""
+
+    reader, _ = _width_reader({200: ("搜索", False, False), 0: ("AirPodsPro", False, True)})
+    item = _replace(text="AirPods Pro 2", target_box=[100, 400, 300, 500])
+    result = readback(item, _frame(size=(1000, 1000)), ocr=reader)
+
+    assert result.state == STATE_UNKNOWN
+    assert "clips" in result.reason, "the crop is still the thing we cannot trust"
+
+
+def test_still_clipped_after_two_expansions_is_unknown():
+    reader, calls = _width_reader({0: ("AirPodsPro", False, True)})
+    result = readback(_replace(target_box=[100, 400, 300, 500]), _frame(size=(1000, 1000)), ocr=reader)
+
+    assert result.state == STATE_UNKNOWN
+    assert len(calls) == 3, "the first read plus two expansions, never more"
+
+
+def test_a_read_that_is_not_clipped_is_never_expanded():
+    reader, calls = _width_reader({0: ("AirPods Pro", False, False)})
+    result = readback(_replace(), _frame(), ocr=reader)
+
+    assert result.state == STATE_VERIFIED
+    assert len(calls) == 1, "the common path must stay one OCR call"

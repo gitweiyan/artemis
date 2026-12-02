@@ -70,6 +70,11 @@ FRAME_SLACK_S = 1.0
 #: the field: the readback cannot compare a fragment (measured 2026-12-02: a box that stopped
 #: after "AirPodsPro" read back as "AirPodsPro" while the field held "AirPods Pro 2").
 EDGE_CLIP_RATIO = 0.03
+#: How far one expansion step moves a clipped side, as a share of the box's width, and how many
+#: steps are allowed. Two steps reach 50% of the box on each side, which covers a box that hugged
+#: the text; more than that and the crop is no longer the field.
+EXPAND_STEP_RATIO = 0.25
+EXPAND_MAX_STEPS = 2
 #: Below this, a crop cannot hold readable text; OCR on it would be a guess.
 MIN_CROP_PX = 8
 #: Trim this share off each side of the box before OCR. A field's own affordances sit on its
@@ -127,6 +132,7 @@ class Readback:
     box: tuple[int, int, int, int] | None = None
     box_source: str = ""
     frame_age_s: float | None = None
+    expand_steps: int = 0
 
     @property
     def verified(self) -> bool:
@@ -142,6 +148,7 @@ class Readback:
             "box": list(self.box) if self.box else None,
             "box_source": self.box_source,
             "frame_age_s": self.frame_age_s,
+            "expand_steps": self.expand_steps,
         }
 
 
@@ -201,6 +208,40 @@ def default_reader() -> Callable[[bytes], str | tuple[str, bool]] | None:
     return reader
 
 
+def _read(
+    ocr: Callable[[bytes], str | tuple], crop: bytes
+) -> tuple[str | None, bool, bool]:
+    """One OCR read, normalised to (text, clipped_left, clipped_right).
+
+    Accepts the plain string a simple test reader returns, the older ``(text, clipped)`` pair,
+    and the ``(text, left, right)`` triple the crop reader gives.
+    """
+
+    try:
+        reading = ocr(crop)
+    except Exception as error:  # noqa: BLE001 - a failing OCR engine is "cannot tell"
+        return None, False, False
+    if isinstance(reading, tuple):
+        if len(reading) >= 3:
+            return str(reading[0]), bool(reading[1]), bool(reading[2])
+        return str(reading[0]), bool(reading[1]), bool(reading[1])
+    return str(reading), False, False
+
+
+def _expand(
+    box: tuple[int, int, int, int], clipped_left: bool, clipped_right: bool
+) -> tuple[int, int, int, int]:
+    """Widen the clipped side(s) of the box by one expansion step, inside the grid."""
+
+    left, top, right, bottom = box
+    step = max(1, round((right - left) * EXPAND_STEP_RATIO))
+    if clipped_left:
+        left = max(0, left - step)
+    if clipped_right:
+        right = min(1000, right + step)
+    return (left, top, right, bottom)
+
+
 def _box(action_item: dict[str, Any]) -> tuple[int, int, int, int] | None:
     """The grounding box, validated; a band or a malformed box is not a box."""
 
@@ -216,12 +257,10 @@ def _box(action_item: dict[str, Any]) -> tuple[int, int, int, int] | None:
     return (left, top, right, bottom)
 
 
-def _crop(frame: bytes, box: tuple[int, int, int, int]) -> bytes | None:
-    try:
-        image = Image.open(io.BytesIO(frame)).convert("RGB")
-    except Exception:  # noqa: BLE001 - an undecodable frame is "cannot tell"
-        return None
-    width, height = image.size
+def _rect(frame_size: tuple[int, int], box: tuple[int, int, int, int]) -> tuple[int, int, int, int] | None:
+    """The crop's pixel rectangle: the box, converted once, with its edges trimmed."""
+
+    width, height = frame_size
     left, top, right, bottom = box
     x0 = max(0, min(width - 1, round(left / 1000 * width)))
     y0 = max(0, min(height - 1, round(top / 1000 * height)))
@@ -233,9 +272,29 @@ def _crop(frame: bytes, box: tuple[int, int, int, int]) -> bytes | None:
     x1, y1 = x1 - inset_x, y1 - inset_y
     if (x1 - x0) < MIN_CROP_PX or (y1 - y0) < MIN_CROP_PX:
         return None
+    return (x0, y0, x1, y1)
+
+
+def _crop(frame: bytes, box: tuple[int, int, int, int]) -> bytes | None:
+    crop, _rect_used = _crop_with_rect(frame, box)
+    return crop
+
+
+def _crop_with_rect(
+    frame: bytes, box: tuple[int, int, int, int]
+) -> tuple[bytes | None, tuple[int, int, int, int] | None]:
+    """The crop's PNG and the pixels it covers."""
+
+    try:
+        image = Image.open(io.BytesIO(frame)).convert("RGB")
+    except Exception:  # noqa: BLE001 - an undecodable frame is "cannot tell"
+        return None, None
+    rect = _rect(image.size, box)
+    if rect is None:
+        return None, None
     out = io.BytesIO()
-    image.crop((x0, y0, x1, y1)).save(out, "PNG")
-    return out.getvalue()
+    image.crop(rect).save(out, "PNG")
+    return out.getvalue(), rect
 
 
 def readback(
@@ -259,22 +318,38 @@ def readback(
         return Readback(STATE_UNKNOWN, reason="no trustworthy target_box", **base)
     if ocr is None:
         return Readback(STATE_UNKNOWN, reason="no OCR available", box=box, box_source="grounding_box", **base)
-    crop = _crop(frame, box)
+    crop, _ = _crop_with_rect(frame, box)
     if crop is None:
         return Readback(STATE_UNKNOWN, reason="box too small or frame undecodable", box=box, box_source="grounding_box", **base)
-    try:
-        reading = ocr(crop)
-    except Exception as error:  # noqa: BLE001 - a failing OCR engine is "cannot tell"
-        return Readback(
-            STATE_UNKNOWN,
-            reason=f"OCR failed: {type(error).__name__}",
-            box=box,
-            box_source="grounding_box",
-            **base,
-        )
-    after_text, clipped = reading if isinstance(reading, tuple) else (reading, False)
-    evidence = {"box": box, "box_source": "grounding_box", "after_text": after_text, **base}
-    if clipped:
+    after_text, clipped_left, clipped_right = _read(ocr, crop)
+    if after_text is None:
+        return Readback(STATE_UNKNOWN, reason="OCR failed", box=box, box_source="grounding_box", **base)
+    read_box = box
+    steps = 0
+    # The box can stop inside the text (record 4 on the rig: [68,93,325,113] cut the "2" off
+    # "AirPods Pro 2"). A clipped read is not a verdict: grow that side and read again, and
+    # accept the wider crop only when it *extends* the same text, so a neighbour that appears
+    # while widening (the "搜索" button beside the bar) cannot pass as part of the field.
+    while (clipped_left or clipped_right) and steps < EXPAND_MAX_STEPS:
+        steps += 1
+        wider = _expand(read_box, clipped_left, clipped_right)
+        if wider == read_box:
+            break
+        wider_crop, _ = _crop_with_rect(frame, wider)
+        if wider_crop is None:
+            break
+        grown, left2, right2 = _read(ocr, wider_crop)
+        if grown is None or not normalize(grown).startswith(normalize(after_text)):
+            break
+        read_box, after_text, clipped_left, clipped_right = wider, grown, left2, right2
+    evidence = {
+        "box": read_box,
+        "box_source": "grounding_box",
+        "after_text": after_text,
+        "expand_steps": steps,
+        **base,
+    }
+    if clipped_left or clipped_right:
         return Readback(STATE_UNKNOWN, reason="box clips the field text", **evidence)
     wanted = normalize(payload)
     seen = normalize(after_text)
