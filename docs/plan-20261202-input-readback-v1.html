@@ -1,0 +1,214 @@
+<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Input Readback v1 · 执行计划</title>
+<style>
+:root{--ink:#0f172a;--muted:#64748b;--line:#e2e8f0;--bad:#c1121f;--badbg:#fef2f2;--ok:#15803d;--okbg:#f0fdf4;--warn:#b45309}
+*{box-sizing:border-box}
+body{margin:0;background:#f1f3f6;color:var(--ink);font:16px/1.7 -apple-system,"PingFang SC",sans-serif}
+.wrap{max-width:1080px;margin:0 auto;padding:30px 20px 70px}
+h1{font-size:25px;margin:0 0 6px}
+.sub{color:var(--muted);font-size:13.5px}
+section{background:#fff;border:1px solid var(--line);border-radius:16px;padding:22px 26px;margin-top:20px}
+h2{font-size:20px;margin:0 0 12px;padding-bottom:8px;border-bottom:1px solid var(--line)}
+h3{font-size:16px;margin:16px 0 8px}
+table{width:100%;border-collapse:collapse;font-size:14px;margin:8px 0}
+th,td{border:1px solid var(--line);padding:7px 9px;text-align:left;vertical-align:top}
+th{background:#f8fafc}
+code{background:#eef2ff;border-radius:4px;padding:1px 5px;font-size:12.8px}
+.diagram{background:#fbfcfe;border:1px solid var(--line);border-radius:12px;padding:10px 8px;margin:10px 0}
+.lead{background:var(--badbg);border-left:5px solid var(--bad);border-radius:10px;padding:13px 15px;font-size:15px}
+.ok{background:var(--okbg);border-left:5px solid var(--ok);border-radius:10px;padding:13px 15px;font-size:15px}
+.warn{background:#fffbeb;border-left:5px solid var(--warn);border-radius:10px;padding:13px 15px;font-size:15px}
+footer{margin-top:20px;color:var(--muted);font-size:12.5px}
+</style></head><body><div class="wrap">
+
+<h1>Input Readback v1 · 执行计划</h1>
+<div class="sub">来源：<code>docs/SHOWCASE_RESULT_20261202-3.md</code> · artemis · 2026-12-02 · 计划，不含实现</div>
+
+<section>
+<h2>0 · 结论与范围</h2>
+<div class="ok">方案合理，可以按其范围实施。它要解决的是"输入之后我们凭什么说成功"——目前唯一的判据是驱动层的"画面变了没有"，而它既不能读字段内容，也分不清"输入失败"与"OCR 看不清"。</div>
+<table>
+<thead><tr><th style="width:150px">做</th><th>不做</th></tr></thead>
+<tbody>
+<tr><td>用**已有的**动作后截图 + 目标框做框内 OCR 回读</td><td>不新增 Grounding、不重新抓帧</td></tr>
+<tr><td>三值结果 verified / not_verified / unknown</td><td>不新增 DTO、不改 ActionCode / ActionReceipt 状态机</td></tr>
+<tr><td>修正 replace / append 的匹配语义（含 before 基线、完整文本）</td><td>不改点击、清空、注入策略；不改 HID / 固件 / 编码</td></tr>
+<tr><td>回读放在**派发重试循环之后**</td><td>不新建 TextEntryCoordinator 之类的架构层</td></tr>
+</tbody></table>
+</section>
+
+<section>
+<h2>1 · 现状：两个已确认缺陷（本轮要修的）</h2>
+<div class="lead">我核对了 HEAD：<b>回读的输入是正确的（有框、有 before/after），但比较的口径是错的</b>——被截断到"第一行前 40 字符"，且 append 没有 before 基线。</div>
+<table>
+<thead><tr><th style="width:300px">位置</th><th>现状</th><th style="width:220px">后果</th></tr></thead>
+<tbody>
+<tr><td><code>actions/assertions.py:464</code></td><td><code>Assertion(..., text=text.split("\n")[0][:40], ...)</code></td><td>多行只验第一行；长文本只验前 40 字符就宣称完整成功</td></tr>
+<tr><td><code>actions/assertions.py:205</code> <code>_text_appeared</code></td><td>只用 <code>after</code>，<code>before</code> 被丢掉（<code>shadow.verdicts</code> 其实传了）</td><td>append 模式下"原文本来就有这个后缀"会被判成功（假阳性）</td></tr>
+<tr><td><code>actions/assertions.py:443</code> <code>infer_assertions</code></td><td>没有 <code>target_box</code> 时退回全宽横带，且仍给出 True/False</td><td>无框时也敢下结论——正是历史 82% 假阴性的来源</td></tr>
+</tbody></table>
+</section>
+
+<section>
+<h2>2 · 状态模型：三值，不新增类型</h2>
+<table>
+<thead><tr><th style="width:150px">状态</th><th style="width:150px">映射</th><th>含义与后续</th></tr></thead>
+<tbody>
+<tr><td><b>verified</b></td><td><code>AssertionResult.ok = True</code></td><td>有足够证据确认框内内容正确 → 允许继续</td></tr>
+<tr><td><b>not_verified</b></td><td><code>ok = False</code></td><td>证据充足但内容不对（旧热词没清、后缀没新增）→ 停止后续动作，交给下一轮观察</td></tr>
+<tr><td><b>unknown</b></td><td><code>ok = None</code></td><td>没有可靠截图 / OCR / 目标框 → 停止，但<b>不当作失败</b>（ADR-021 既有口径）</td></tr>
+</tbody></table>
+<p>直接用现有的三值 <code>AssertionResult</code>，不引入第四种状态、不改 <code>ActionState</code>。回读结论作为 <code>action_result</code> 的 evidence 记录（与今天 <code>assertions_shadow</code> 同一条链）。</p>
+</section>
+
+<section>
+<h2>3 · 匹配语义（本轮要定的口径）</h2>
+<table>
+<thead><tr><th style="width:120px">模式</th><th style="width:150px">有可信 target_box</th><th style="width:150px">没有框</th><th>判据</th></tr></thead>
+<tbody>
+<tr><td><b>replace</b><br><span class="sub">clear_before_input=True</span></td><td><code>full</code>：框内（去空格、忽略大小写）<b>恰好等于</b>完整 payload</td><td><b>unknown</b>；区域 OCR 只作为诊断证据，不判 verified</td><td>旧热词仍在框里 → <b>not_verified</b>，不得因"框里有字"判成功</td></tr>
+<tr><td><b>append</b><br><span class="sub">clear_before_input=False</span></td><td><code>suffix</code> + <b>before 基线</b>：<code>after</code> 以完整 payload 结尾，且 <code>before</code> <b>不以</b>它结尾</td><td><b>unknown</b></td><td>原文已含该后缀 → <b>not_verified</b>（本次没有新增）</td></tr>
+</tbody></table>
+<p>共同要求：① 用**完整文本**（多行按 <code>\s+→""</code> 压缩后整体比较），不再截断 40 字符；② 超过 OCR 可靠长度的部分，宁可 <code>unknown</code>，不猜。</p>
+</section>
+
+<section>
+<h2>4 · 数据流（复用已有帧，一次注入）</h2>
+<div class="diagram">
+<svg viewBox="0 0 1050 470" width="100%" role="img">
+<defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#94a3b8"/></marker></defs>
+<rect x="330" y="10" width="380" height="44" rx="9" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.5"/>
+<text x="520" y="37" text-anchor="middle" font-size="14" font-weight="600">before screenshot（已有）</text>
+<line x1="520" y1="54" x2="520" y2="76" stroke="#94a3b8" stroke-width="1.6" marker-end="url(#a)"/>
+<rect x="330" y="78" width="380" height="46" rx="9" fill="#eff6ff" stroke="#9db4f0" stroke-width="1.5"/>
+<text x="520" y="98" text-anchor="middle" font-size="14" font-weight="600">input_text 完整文本 · 仅一次派发</text>
+<text x="520" y="116" text-anchor="middle" font-size="11.5" fill="#1e3a8a">本地重试循环（_attempt_local_execution）保持在派发层，不因回读失败而重发</text>
+<line x1="520" y1="124" x2="520" y2="146" stroke="#94a3b8" stroke-width="1.6" marker-end="url(#a)"/>
+<rect x="330" y="148" width="380" height="44" rx="9" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.5"/>
+<text x="520" y="175" text-anchor="middle" font-size="14" font-weight="600">DeviceActionService.observe(400ms)（已有）</text>
+<line x1="520" y1="192" x2="520" y2="214" stroke="#94a3b8" stroke-width="1.6" marker-end="url(#a)"/>
+<rect x="300" y="216" width="440" height="58" rx="9" fill="#fffbeb" stroke="#fde68a" stroke-width="1.5"/>
+<text x="520" y="238" text-anchor="middle" font-size="14" font-weight="600" fill="#7c2d12">① 帧新鲜度检查（新增，1 行判定）</text>
+<text x="520" y="256" text-anchor="middle" font-size="11.5" fill="#7c2d12">after 帧必须晚于本次动作开始，否则 → unknown（采集卡有 0.2–2 s 滞后）</text>
+<line x1="520" y1="274" x2="520" y2="296" stroke="#94a3b8" stroke-width="1.6" marker-end="url(#a)"/>
+<rect x="300" y="298" width="440" height="52" rx="9" fill="#eff6ff" stroke="#9db4f0" stroke-width="1.5"/>
+<text x="520" y="320" text-anchor="middle" font-size="14" font-weight="600">② 用 target_box 裁剪 after 帧 + 框内 OCR</text>
+<text x="520" y="338" text-anchor="middle" font-size="11.5" fill="#1e3a8a">无框 → unknown（不退回横带）</text>
+<line x1="520" y1="350" x2="520" y2="372" stroke="#94a3b8" stroke-width="1.6" marker-end="url(#a)"/>
+<rect x="300" y="374" width="440" height="52" rx="9" fill="#f0fdf4" stroke="#bbf7d0" stroke-width="1.5"/>
+<text x="520" y="396" text-anchor="middle" font-size="14" font-weight="600">③ 完整文本比对（replace: full / append: suffix + before）</text>
+<text x="520" y="414" text-anchor="middle" font-size="11.5" fill="#14532d">verified / not_verified / unknown</text>
+<text x="40" y="100" font-size="12" fill="#64748b">不再抓帧</text>
+<text x="40" y="120" font-size="12" fill="#64748b">不再 grounding</text>
+</svg>
+</div>
+</section>
+
+<section>
+<h2>5 · 接入点：在重试循环之后，记录之前</h2>
+<div class="diagram">
+<svg viewBox="0 0 1050 250" width="100%" role="img">
+<defs><marker id="b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#94a3b8"/></marker></defs>
+<rect x="20" y="90" width="180" height="46" rx="9" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.5"/>
+<text x="110" y="118" text-anchor="middle" font-size="13">_process_action</text>
+<line x1="200" y1="113" x2="230" y2="113" stroke="#94a3b8" stroke-width="1.6" marker-end="url(#b)"/>
+<rect x="232" y="82" width="230" height="62" rx="9" fill="#eff6ff" stroke="#9db4f0" stroke-width="1.5"/>
+<text x="347" y="104" text-anchor="middle" font-size="13" font-weight="600">_attempt_local_execution</text>
+<text x="347" y="122" text-anchor="middle" font-size="11" fill="#1e3a8a">最多 2 次派发（今天的行为不变）</text>
+<line x1="462" y1="113" x2="492" y2="113" stroke="#94a3b8" stroke-width="1.6" marker-end="url(#b)"/>
+<rect x="494" y="82" width="240" height="62" rx="9" fill="#f0fdf4" stroke="#bbf7d0" stroke-width="1.5"/>
+<text x="614" y="104" text-anchor="middle" font-size="13" font-weight="600">回读（本轮新增）</text>
+<text x="614" y="122" text-anchor="middle" font-size="11" fill="#14532d">只看 after 帧，不派发任何动作</text>
+<line x1="734" y1="113" x2="764" y2="113" stroke="#94a3b8" stroke-width="1.6" marker-end="url(#b)"/>
+<rect x="766" y="82" width="264" height="62" rx="9" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.5"/>
+<text x="898" y="104" text-anchor="middle" font-size="13" font-weight="600">_record_action_end</text>
+<text x="898" y="122" text-anchor="middle" font-size="11" fill="#64748b">记录里带上 readback 证据</text>
+<text x="494" y="176" font-size="12" fill="#c1121f">↑ 关键：回读不在 _attempt_local_execution 里面，所以 OCR 未命中不会触发重复注入</text>
+<text x="494" y="196" font-size="12" fill="#64748b">not_verified / unknown → 本轮剩余动作不再派发（burst 提前结束），交给下一轮观察</text>
+</svg>
+</div>
+</section>
+
+<section>
+<h2>6 · 改动清单</h2>
+<table>
+<thead><tr><th style="width:300px">文件 : 函数</th><th>改什么</th><th style="width:90px">类型</th></tr></thead>
+<tbody>
+<tr><td><code>actions/assertions.py::infer_assertions</code></td><td>不再 <code>split("\n")[0][:40]</code>；携带完整 payload（多行压成一行比较）；无 <code>target_box</code> 时标记 <code>box_source=band</code></td><td>行为</td></tr>
+<tr><td><code>actions/assertions.py::_text_appeared</code></td><td>接收 <code>before</code>（<code>evaluate</code> 已经收到，传进去即可）；<code>append</code> 用 suffix + before 基线；<code>band</code> 来源一律 <code>unknown</code></td><td>行为</td></tr>
+<tr><td><code>actions/shadow.py::verdicts</code></td><td>保持不变（已传 before/after）；把回读 evidence 原样带出</td><td>复用</td></tr>
+<tr><td><code>agents/validator/execution_loop.py</code></td><td>在 <code>_attempt_local_execution</code> 之后、<code>_record_action_end</code> 前调用回读；<code>not_verified/unknown</code> 时把 <code>readback</code> 写进记录并提前结束本轮剩余动作（不重发）</td><td>行为</td></tr>
+<tr><td><code>tests/unit/actions/test_assertions.py</code></td><td>按 §8 的验收表逐条补测（含 40 字符、多行、append 假阳性）</td><td>测试</td></tr>
+<tr><td><code>tests/unit/agents/test_validator.py</code></td><td>回读未确认 → 不重复注入、burst 提前结束</td><td>测试</td></tr>
+</tbody></table>
+<p><b>不改：</b><code>relative_pointer.py</code>、<code>ensure_focus_at_coords()</code>、HID 固件、文本编码、点击/清空策略、ActionCode/Receipt、incident 字符串表。</p>
+</section>
+
+<section>
+<h2>7 · 分三阶段上线（每阶段一个开关）</h2>
+<table>
+<thead><tr><th style="width:80px">阶段</th><th style="width:260px">内容</th><th style="width:180px">开关</th><th>验收</th></tr></thead>
+<tbody>
+<tr><td><b>R1</b></td><td>只修正匹配语义 + 记录 <code>readback</code>，**不影响流程**（等价今天的 shadow）</td><td><code>ARTEMIS_INPUT_READBACK</code>（默认 off）</td><td>真机跑一轮任务，回读结论与人工看屏对照；统计 verified/not_verified/unknown 三个比例</td></tr>
+<tr><td><b>R2</b></td><td><code>not_verified</code> / <code>unknown</code> → **停止本轮剩余动作**（不重发全文）</td><td>同上翻默认 <b>on</b></td><td>复现"旧热词没清"场景：必须停在原地并说明原因，不能继续点搜索</td></tr>
+<tr><td><b>R3</b></td><td>严格口径：无 <code>target_box</code> → <code>unknown</code>（禁止横带下结论）</td><td><code>ARTEMIS_READBACK_STRICT_BOX</code></td><td>历史回放：横带场景全部 unknown，带框场景结论不变</td></tr>
+</tbody></table>
+</section>
+
+<section>
+<h2>8 · 测试（TDD，先写先红）</h2>
+<table>
+<thead><tr><th style="width:420px">测试</th><th>断言</th></tr></thead>
+<tbody>
+<tr><td><code>replace with a box requires the exact payload</code></td><td>框内是旧热词 → <code>not_verified</code>；框内恰好是 payload → <code>verified</code></td></tr>
+<tr><td><code>append needs the text to be new</code></td><td>before 已经以 payload 结尾 → <code>not_verified</code>；before 无、after 有 → <code>verified</code></td></tr>
+<tr><td><code>a 60-character payload is not verified by its first 40</code></td><td>after 只有前 40 字符 → <code>not_verified</code>（不是 verified）</td></tr>
+<tr><td><code>multi-line payload compares the whole string</code></td><td>只出现第一行 → <code>not_verified</code></td></tr>
+<tr><td><code>no box means unknown, not a verdict</code></td><td>无 <code>target_box</code> → <code>unknown</code>（R3 开关下）</td></tr>
+<tr><td><code>a stale after frame is unknown</code></td><td>after 帧早于动作开始 → <code>unknown</code></td></tr>
+<tr><td><code>readback failure never re-injects</code></td><td><code>type_text</code> 只被调用一次；burst 提前结束</td></tr>
+</tbody></table>
+</section>
+
+<section>
+<h2>9 · 指标与真机验收</h2>
+<table>
+<thead><tr><th style="width:280px">指标</th><th>用途</th><th style="width:110px">目标</th></tr></thead>
+<tbody>
+<tr><td><code>input_readback_verified_rate</code></td><td>回读能给出确定结论的比例</td><td>≥ 0.8（带框场景）</td></tr>
+<tr><td><code>input_readback_unknown_rate</code></td><td>多少输入落在"不知道"</td><td>先测基线，不设上限</td></tr>
+<tr><td><code>wrong_field_clear_count</code></td><td><b>重点</b>：replace 软放行后是否清错了字段（框内变成空/无关内容）</td><td><b>0</b></td></tr>
+<tr><td><code>wrong_field_input_count</code></td><td>文本进了别的字段</td><td>0</td></tr>
+<tr><td><code>duplicate_input_count</code></td><td>重复注入（拼接出 <code>AirPodsAirPods</code>）</td><td>0</td></tr>
+</tbody></table>
+<div class="warn"><b>真机顺序：</b>iOS UVC-HID 先行（Spotlight 搜索框做 replace/append 各 10 次），再 macOS UVC-HID 复测。每轮必须同时记录"人工看屏"的对照结论——回读说 verified 但屏幕不对，比说 unknown 更糟。</div>
+</section>
+
+<section>
+<h2>10 · 风险与对策</h2>
+<table>
+<thead><tr><th style="width:220px">风险</th><th>对策</th></tr></thead>
+<tbody>
+<tr><td><b>after 帧滞后</b>（实测 0.2–2 s）</td><td>帧新鲜度检查：早于动作开始 → <code>unknown</code>；必要时允许"再读一次已有的下一帧"，但绝不新抓帧</td></tr>
+<tr><td>OCR 读不清小字（实测 <code>qa19</code>→<code>Aa10ga19</code>）</td><td>完整文本比对失败但长度接近 → <code>unknown</code>；不做模糊匹配，不降阈值</td></tr>
+<tr><td>CJK / 输入法组合态</td><td>本轮只覆盖 ASCII 与非组合态；CJK 走 Phase B（不在本次范围）</td></tr>
+<tr><td>空字段（无文本可读）</td><td>replace 后框内为空且 payload 非空 → <code>not_verified</code></td></tr>
+<tr><td>把 <code>not_verified</code> 当强失败</td><td>R1 只记录；R2 只"停止本轮"，<b>不改动作成功/失败</b>，避免触发重试</td></tr>
+</tbody></table>
+</section>
+
+<section>
+<h2>11 · 待你确认</h2>
+<table>
+<thead><tr><th style="width:60px">#</th><th>问题</th><th style="width:420px">建议</th></tr></thead>
+<tbody>
+<tr><td>Q1</td><td>R1 的开关先默认 off 还是 on（只记录）？</td><td>on：只写 evidence，不改行为，先拿 10–20 次真机数据</td></tr>
+<tr><td>Q2</td><td><code>not_verified</code> 时"停止本轮剩余动作"是否算 burst 提前结束？</td><td>算，复用现成的 <code>burst_aborted</code> 通道，理由写 <code>readback_not_verified</code></td></tr>
+<tr><td>Q3</td><td>多行文本的压缩规则</td><td><code>\s+</code> → 空、casefold；不做 NFC 之外的正规化</td></tr>
+</tbody></table>
+</section>
+
+<footer>依据：<code>docs/SHOWCASE_RESULT_20261202-3.md</code>；现状核对：<code>actions/assertions.py:205,443,464</code>、<code>actions/shadow.py:85</code>、<code>agents/validator/execution_loop.py</code>（<code>_attempt_local_execution</code> / <code>_record_action_end</code>）；
+实测：<code>docs/plan-20261130-no-effect-grading.html</code>（回读裁剪与 240px 阈值）、<code>docs/plan-20261130-input-text-focus-chain.html</code>（聚焦链路）、2026-12-02 探针（帧滞后 0.2–2 s、OCR 小字误读）。</footer>
+</div></body></html>
