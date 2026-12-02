@@ -63,50 +63,51 @@ footer{margin-top:20px;color:var(--muted);font-size:12.5px}
 </section>
 
 <section>
-<h2>3 · 匹配语义（简化版）</h2>
-<div class="ok"><b>一条规则：<code>after</code> 框内文本 == payload → <code>verified</code>；其他 → <code>not_verified</code>；
-没有帧 / OCR / 框 → <code>unknown</code>。</b>
-不回看 <code>before</code>，不做像素差分——上一版加的"文本 + 像素"两条腿是过度设计：流程需要回答的是
-<b>"字段里现在是不是正确内容"</b>，而不是"这段字是不是我们打的"。</div>
+<h2>3 · 判定规则（定稿）</h2>
+<div class="ok"><b>输入动作成功派发后</b>取<b>动作完成后的最新截图</b> → 用<b>可信 <code>target_box</code></b> 裁剪目标输入框 →
+OCR 得到 <code>after_text</code> → 按模式判定。任何一环不可靠 → <code>unknown</code>。</div>
 
+<h3>3.1 前置条件（三条同时成立才进入判定）</h3>
 <table>
-<thead><tr><th style="width:260px">条件</th><th style="width:130px">判定</th><th>说明</th></tr></thead>
+<thead><tr><th style="width:170px">条件</th><th>判据</th><th style="width:220px">不成立时</th></tr></thead>
 <tbody>
-<tr><td><code>after</code> 框内 == payload（去空格、忽略大小写）</td><td><b>verified</b></td><td>字段已经具备正确内容，下一步可以继续</td></tr>
-<tr><td><code>after</code> 框内 ≠ payload</td><td><b>not_verified</b></td><td>内容不对：清空后没写进去、写了别的、或只写了一半</td></tr>
-<tr><td>没有 after 帧 / OCR 不可用 / 没有可信 <code>target_box</code></td><td><b>unknown</b></td><td>证据不足，不猜（三值契约不变）</td></tr>
+<tr><td><code>target_box</code> 可信</td><td>来自本次动作的 grounding 框（0–1000、四点合法、落在帧内），不是横带、不是旧帧的框</td><td><code>unknown</code></td></tr>
+<tr><td>截图<b>时效</b>可靠</td><td>动作完成后的最新帧，且<b>晚于本次动作开始</b>（采集卡有 0.2–2 s 滞后）</td><td><code>unknown</code></td></tr>
+<tr><td>OCR 结果可靠</td><td>OCR 引擎可用，裁剪区域有效（非空白、尺寸足够），未超时</td><td><code>unknown</code></td></tr>
 </tbody></table>
 
-<h3>3.1 这条规则回答什么、不回答什么</h3>
+<h3>3.2 判定表</h3>
 <table>
-<thead><tr><th style="width:220px">问题</th><th style="width:110px">能否回答</th><th>说明</th></tr></thead>
+<thead><tr><th style="width:110px">模式</th><th style="width:340px">条件</th><th style="width:120px">判定</th></tr></thead>
 <tbody>
-<tr><td>"字段里现在有正确内容吗"</td><td>✅</td><td>这就是 <code>verified</code> 的含义，也是后续搜索/提交真正依赖的前提</td></tr>
-<tr><td>"这段内容是我这次写进去的吗"</td><td>❌</td><td>不回答。如果字段本来就等于 payload，我们分不出"原本就是"和"刚写进去"</td></tr>
-<tr><td>"字段是不是空的、只显示了同名占位符"</td><td>❌</td><td>唯一会被这条规则骗到的情形，见 3.2</td></tr>
+<tr><td rowspan="2"><b>replace</b><br><span class="sub"><code>clear_before_input=True</code></span></td>
+    <td><code>normalize(after_text) == normalize(payload)</code></td><td><b>verified</b></td></tr>
+<tr><td><code>normalize(after_text) != normalize(payload)</code></td><td><b>not_verified</b></td></tr>
+<tr><td rowspan="2"><b>append</b><br><span class="sub"><code>clear_before_input=False</code></span></td>
+    <td><code>after_text.endswith(payload)</code></td><td><b>verified</b></td></tr>
+<tr><td><code>!after_text.endswith(payload)</code></td><td><b>not_verified</b></td></tr>
+<tr><td>任意</td><td>3.1 任一前置条件不成立</td><td><b>unknown</b></td></tr>
 </tbody></table>
 
-<h3>3.2 唯一的残余漏洞：占位符恰好等于 payload</h3>
-<p><code>after</code> 读到的字可能来自<b>占位符</b>而不是字段值（例如京东顶部热词轮换成了 <code>AirPods</code>，而字段其实是空的）。
-这时 <code>after == payload</code> 会给出 <code>verified</code>，但字段里并没有内容。</p>
+<h3>3.3 实现参数（工程定义，可评审）</h3>
 <table>
-<thead><tr><th style="width:250px">情形</th><th style="width:140px">现在会判</th><th>是否要额外保护</th></tr></thead>
+<thead><tr><th style="width:180px">参数</th><th>取值</th><th style="width:260px">理由</th></tr></thead>
 <tbody>
-<tr><td>占位符 ≠ payload（绝大多数）</td><td>verified ✅</td><td>不需要</td></tr>
-<tr><td>占位符 == payload 且字段为空</td><td>verified ❌</td><td><b>这一种</b>才需要一条附加条件</td></tr>
+<tr><td><code>normalize()</code></td><td>去首尾空白、内部 <code>\s+</code> → 单空格、casefold</td><td>OCR 的空格与大小写不稳定；不做其它正规化，避免把不同文本判成相同</td></tr>
+<tr><td><code>endswith(payload)</code></td><td>用 <b>normalize 后</b>的字符串比较</td><td>与 replace 同一套归一化，避免"看起来一样但后缀判定失败"</td></tr>
+<tr><td>时效阈值</td><td><code>after_frame.mtime &gt;= action_start - 1.0s</code></td><td>复用 <code>_shadow_frame(since=…)</code> 的既存做法（1 s 是文件系统余量）</td></tr>
+<tr><td>裁剪有效</td><td>框换算到帧后宽高 ≥ 8 px</td><td>比这更小的框 OCR 无意义</td></tr>
+<tr><td>文本长度</td><td>用<b>完整 payload</b>（多行压成一行），不截断</td><td>修掉现有 <code>[:40]</code> 截断</td></tr>
 </tbody></table>
-<p><b>实测</b>：历史上 68 条 <code>focus_and_input_text</code> 记录里，占位词与 payload 完全相同的有 <b>0</b> 条——
-这个撞车概率很低，所以它可以作为<b>后续</b>的一条小补丁，而不是本次 v1 的核心逻辑。</p>
-<div class="warn"><b>需要时的一条最小保护（可选，不进 v1）：</b>
-<code>after == payload</code> 且 <code>before</code> 也 == payload 且是 replace 模式 → <code>unknown</code>。
-只加这一个条件，不加像素差分、不看变化面积。</div>
 
-<h3>3.3 共同要求（不变）</h3>
-<ul style="margin:6px 0 6px 20px;font-size:14.5px">
-<li>用<b>完整文本</b>（多行按 <code>\s+→""</code> 压缩后整体比较），不再截断 40 字符；</li>
-<li>append 与 replace 用同一套规则——都只看 <code>after</code> 框内是否等于 payload；</li>
-<li>超过 OCR 可靠长度的部分，宁可 <code>unknown</code>，不猜。</li>
-</ul>
+<h3>3.4 这条规则回答什么、不回答什么</h3>
+<table>
+<thead><tr><th style="width:230px">问题</th><th style="width:100px">能否回答</th><th>说明</th></tr></thead>
+<tbody>
+<tr><td>字段里现在是不是正确内容</td><td>✅</td><td>这就是 <code>verified</code>，也是下一步搜索/提交依赖的前提</td></tr>
+<tr><td>内容是不是本次写进去的</td><td>❌</td><td>不回答；若字段本来就等于 payload，仍判 <code>verified</code>（内容已正确，流程无害）</td></tr>
+<tr><td>字段是否为空、只显示了同名占位符</td><td>❌</td><td>已知限制：历史 68 条 <code>focus_and_input_text</code> 里占位词与 payload 相同的为 <b>0</b> 条</td></tr>
+</tbody></table>
 
 <section>
 <h2>4 · 数据流（复用已有帧，一次注入）</h2>
@@ -197,8 +198,8 @@ footer{margin-top:20px;color:var(--muted);font-size:12.5px}
 <thead><tr><th style="width:420px">测试</th><th>断言</th></tr></thead>
 <tbody>
 <tr><td><code>replace with a box requires the exact payload</code></td><td>框内是旧热词 → <code>not_verified</code>；框内恰好是 payload → <code>verified</code></td></tr>
-<tr><td><code>append needs the text to be new</code></td><td>before 已经以 payload 结尾 → <code>not_verified</code>；before 无、after 有 → <code>verified</code></td></tr>
-<tr><td><code>an identical payload passes regardless of before</code></td><td>before 框内已是 <code>AirPods</code>、after 也是 → <code>verified</code>（字段已具备正确内容；"是不是我们打的"不在 v1 的问题范围内）</td></tr>
+<tr><td><code>append is a suffix check</code></td><td><code>after_text.endswith(payload)</code> → <code>verified</code>；不以它结尾 → <code>not_verified</code>（不看 before）</td></tr>
+<tr><td><code>an identical payload passes regardless of before</code></td><td>before 框内已是 <code>AirPods</code>、after 也是 → <code>verified</code>（字段已具备正确内容）</td></tr>
 <tr><td><code>a 60-character payload is not verified by its first 40</code></td><td>after 只有前 40 字符 → <code>not_verified</code>（不是 verified）</td></tr>
 <tr><td><code>multi-line payload compares the whole string</code></td><td>只出现第一行 → <code>not_verified</code></td></tr>
 <tr><td><code>no box means unknown, not a verdict</code></td><td>无 <code>target_box</code> → <code>unknown</code>（R3 开关下）</td></tr>
