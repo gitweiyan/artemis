@@ -496,11 +496,17 @@ class DeviceActionService:
         # that the pre-check and the dispatch judge one point (ADR-021 A1). Re-locating
         # here would produce a second, different answer to the same question.
         resolved = args.get("target_resolved")
-        if isinstance(resolved, dict) and resolved and self._resolution_is_fresh(resolved, state):
-            record = resolved.get("locate_anything")
-            if isinstance(record, dict) and record:
-                return args, {**record, "state": "resolved", "reused": True}
-            return args, _locate_skip(NO_POINT)
+        if isinstance(resolved, dict) and resolved:
+            if self._resolution_is_fresh(resolved, state):
+                record = resolved.get("locate_anything")
+                if isinstance(record, dict) and record:
+                    return args, {**record, "state": "resolved", "reused": True}
+                return args, _locate_skip(NO_POINT)
+            # The resolution belongs to a frame that no longer exists, so its box does too:
+            # re-locating below describes the current screen. Without this an unsuccessful
+            # relocate would hand the caller the *old* rectangle (2026-12-02).
+            args = dict(args)
+            args.pop("target_box", None)
         target = args.get("target") or args.get("coordinates")
         if not (isinstance(target, (list, tuple)) and len(target) == 2):
             return args, _locate_skip(NO_TARGET)

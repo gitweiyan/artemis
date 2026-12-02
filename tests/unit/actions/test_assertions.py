@@ -306,3 +306,50 @@ def test_without_a_box_the_band_is_used_and_only_the_tail_is_trusted():
     text_assertion = assertions[-1]
     assert text_assertion.box == (0, 45, 1000, 165)
     assert text_assertion.match == "suffix"
+
+
+# --- The Operator's field is clear_before_input, not clear_exist (2026-12-02) ------------
+
+
+def test_append_mode_is_recognised_from_the_operator_field():
+    """`focus_and_input_text` carries `clear_before_input`; assertions read `clear_exist`.
+
+    With a box, a cleared field must equal the payload (`full`) and an appended one may only
+    keep it as a suffix. Reading the wrong field made every append look like a replacement.
+    """
+
+    appended = infer_assertions(
+        {
+            "action": "focus_and_input_text",
+            "normalized_coordinates": [438, 105],
+            "target_box": [120, 88, 320, 118],
+            "clear_before_input": False,
+            "text": "AirPods",
+        }
+    )
+    replaced = infer_assertions(
+        {
+            "action": "focus_and_input_text",
+            "normalized_coordinates": [438, 105],
+            "target_box": [120, 88, 320, 118],
+            "clear_before_input": True,
+            "text": "AirPods",
+        }
+    )
+
+    assert appended[-1].match == "suffix"
+    assert replaced[-1].match == "full"
+
+
+def test_the_canonical_field_still_wins_when_present():
+    assertions = infer_assertions(
+        {
+            "action": "input_text",
+            "normalized_coordinates": [438, 105],
+            "target_box": [120, 88, 320, 118],
+            "clear_exist": False,
+            "text": "AirPods",
+        }
+    )
+
+    assert assertions[-1].match == "suffix"

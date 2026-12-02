@@ -161,6 +161,17 @@ async def exec_action(
     semantics = metadata.get("target_semantics")
     if isinstance(semantics, dict) and semantics:
         action_item["target_semantics"] = dict(semantics)
+        # The executor may have re-located on a newer frame; the box it actually used is the
+        # only rectangle the assertion may crop. Keeping the pre-located box (A) while the
+        # dispatch used B is how the crop and the click drift apart (2026-12-02).
+        locate = semantics.get("locate_anything")
+        if isinstance(locate, dict):
+            box = locate.get("box")
+            if isinstance(box, (list, tuple)) and len(box) == 4:
+                action_item["target_box"] = [int(value) for value in box]
+            else:
+                # This dispatch has no rectangle: the old one describes a different answer.
+                action_item.pop("target_box", None)
     dispatched = metadata.get("target_coordinates")
     if (
         isinstance(dispatched, (list, tuple))

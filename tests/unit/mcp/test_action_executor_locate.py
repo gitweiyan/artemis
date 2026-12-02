@@ -175,3 +175,24 @@ def test_the_mcp_path_also_keeps_a_box_whose_centre_is_the_model_point(tmp_path,
     assert args["target"] == [500, 300]
     assert args.get("target_box") == [400, 280, 600, 320]
     assert record["box"] == [400, 280, 600, 320]
+
+
+def test_the_mcp_path_drops_a_box_from_an_expired_resolution(tmp_path, monkeypatch):
+    monkeypatch.setenv("ARTEMIS_IOS_LOCATE_URL", "http://127.0.0.1:7862")
+    executor = _executor()
+    locator = _FakeLocator((0.5, 0.5))          # 重新定位成功，但没有有效 box
+    locator.last_box = None
+    locator.last_elapsed_ms = 3.0
+    _attach_locator(executor, locator)
+    args = {
+        "target": [500, 500],
+        "target_description": "搜索框",
+        "target_box": [10, 10, 90, 40],
+        "target_resolved": {"frame": "old.jpg", "target": [500, 500]},
+    }
+
+    out, record = asyncio.run(executor._locate_coordinate_target("click", args, _state(tmp_path)))
+
+    assert record["point"] == [500, 500], "it did locate again"
+    assert "box" not in record, "the new attempt returned no rectangle"
+    assert "target_box" not in out, "the expired frame's box must not survive"

@@ -332,6 +332,10 @@ class McpActionExecutor:
         ):
             record = resolved.get("locate_anything")
             return args, dict(record) if isinstance(record, dict) else None
+        if isinstance(resolved, dict) and resolved:
+            # Expired resolution: its box described the old frame, not this one.
+            args = dict(args)
+            args.pop("target_box", None)
         target = args.get("target") or args.get("coordinates")
         if not (isinstance(target, (list, tuple)) and len(target) == 2):
             return args, None

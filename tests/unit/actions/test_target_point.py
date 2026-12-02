@@ -233,3 +233,44 @@ def test_no_box_means_no_target_box_key(monkeypatch):
 
     assert "target_box" not in args
     assert "box" not in record
+
+
+def test_a_stale_resolution_does_not_retain_the_old_box(monkeypatch):
+    """The pre-resolved box belonged to a frame that no longer exists.
+
+    Re-locating on the new frame and then keeping ``target_box`` from the old frame would hand
+    ``resolve_target`` a rectangle the executor never used (its point came from the new frame).
+    """
+
+    monkeypatch.delenv(ENV_CENTRE, raising=False)
+    service, state = _service_with_box(monkeypatch, box=None, point=(0.5, 0.5))
+    args = {
+        "target": [500, 500],
+        "target_description": "京东搜索框",
+        "target_box": [10, 10, 90, 40],
+        "target_resolved": {"frame": "old.jpg", "target": [500, 500], "locate_anything": {}},
+    }
+
+    updated, record = asyncio.run(
+        service._locate_coordinate_target("click", args, state)
+    )
+
+    assert record["state"] == "resolved", "it did locate again"
+    assert "target_box" not in updated, "the old frame's box must not survive"
+    assert "target_box" in args, "the caller's dict is left untouched"
+
+
+def test_a_stale_resolution_that_fails_locates_leaves_no_box(monkeypatch):
+    monkeypatch.delenv(ENV_CENTRE, raising=False)
+    service, state = _service_with_box(monkeypatch, point=None)
+    args = {
+        "target": [500, 500],
+        "target_description": "京东搜索框",
+        "target_box": [10, 10, 90, 40],
+        "target_resolved": {"frame": "old.jpg", "target": [500, 500]},
+    }
+
+    updated, record = asyncio.run(service._locate_coordinate_target("click", args, state))
+
+    assert record["state"] == "unavailable"
+    assert "target_box" not in updated

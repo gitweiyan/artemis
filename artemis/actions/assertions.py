@@ -443,7 +443,16 @@ def infer_assertions(action_item: dict[str, Any]) -> list[Assertion]:
     y = int(target[1]) if isinstance(target, (list, tuple)) and len(target) >= 2 else 500
     band: Box = (0, max(0, y - 60), 1000, min(1000, y + 60))
     region = typed_box or band
-    cleared = bool(action_item.get("clear_exist", True))
+    # The Operator's verb carries ``clear_before_input`` (names.py maps it to the wire's
+    # ``clear_exist``), so an action item usually has *that* field. Reading only
+    # ``clear_exist`` made every append look like a replacement, and with a box present the
+    # strict ``full`` match then failed a perfectly good append (2026-12-02).
+    if "clear_exist" in action_item:
+        cleared = bool(action_item["clear_exist"])
+    elif "clear_before_input" in action_item:
+        cleared = bool(action_item["clear_before_input"])
+    else:
+        cleared = name != "focus_and_input_text"
     match = "full" if (typed_box is not None and cleared) else "suffix"
 
     assertions: list[Assertion] = []
