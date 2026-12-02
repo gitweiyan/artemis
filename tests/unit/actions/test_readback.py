@@ -48,6 +48,12 @@ def _frame(size=(800, 400)) -> bytes:
     return buffer.getvalue()
 
 
+def _short_frame(width: int, height: int) -> bytes:
+    buffer = io.BytesIO()
+    Image.new("RGB", (width, height), (30, 30, 30)).save(buffer, "PNG")
+    return buffer.getvalue()
+
+
 def _replace(**extra):
     item = {"action": "focus_and_input_text", "clear_before_input": True, "text": "AirPods Pro",
             "target_box": BOX}
@@ -315,3 +321,31 @@ def test_a_read_that_is_not_clipped_is_never_expanded():
 
     assert result.state == STATE_VERIFIED
     assert len(calls) == 1, "the common path must stay one OCR call"
+
+
+def test_a_short_crop_is_upscaled_before_ocr(monkeypatch):
+    """Small text is where the engine glues the field's icons into the text.
+
+    Measured 2026-12-02 on the WeChat search bar: the 355x49 crop read "Q AirPods" (the magnifier
+    became a Q); at 2x it reads "AirPods".
+    """
+
+    from artemis.actions import readback as module
+    from artemis.perception import ocr_engine
+
+    sizes: list[tuple[int, int]] = []
+
+    class _Engine:
+        def recognize(self, _image, width=0, height=0):
+            sizes.append((width, height))
+            return [_text_box("AirPods", (0.06, 0.1, 0.4, 0.9))]
+
+    monkeypatch.setattr(module, "_reader_cache", [])
+    monkeypatch.setattr(ocr_engine, "default_ocr_engine", lambda: _Engine())
+
+    reader = module.default_reader()
+    reader(_short_frame(355, 49))
+    reader(_short_frame(400, 200))
+
+    assert sizes[0] == (710, 98), "a field-height crop is rendered at 2x"
+    assert sizes[1] == (400, 200), "a tall crop is passed through untouched"

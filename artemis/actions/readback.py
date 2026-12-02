@@ -75,6 +75,11 @@ EDGE_CLIP_RATIO = 0.03
 #: the text; more than that and the crop is no longer the field.
 EXPAND_STEP_RATIO = 0.25
 EXPAND_MAX_STEPS = 2
+#: Crops shorter than this are rendered at 2x before OCR. A field's text is ~20 px tall in the
+#: 448x973 frame, and at that size the engine glues the field's own icons into the text
+#: ("Q AirPods" for the magnifier + "AirPods", "AirPodsPro 2x" for the clear button). Measured
+#: 2026-12-02: 2x reads "AirPods" and "AirPodsPro 2" from the same crops.
+UPSCALE_BELOW_PX = 80
 #: Below this, a crop cannot hold readable text; OCR on it would be a guess.
 MIN_CROP_PX = 8
 #: Trim this share off each side of the box before OCR. A field's own affordances sit on its
@@ -174,8 +179,15 @@ def default_reader() -> Callable[[bytes], str | tuple[str, bool]] | None:
         if engine is not None:
 
             def reader(image: bytes) -> tuple[str, bool]:
-                size = Image.open(io.BytesIO(image)).size
-                boxes = engine.recognize(image, width=size[0], height=size[1])
+                picture = Image.open(io.BytesIO(image))
+                if picture.height < UPSCALE_BELOW_PX:
+                    picture = picture.resize(
+                        (picture.width * 2, picture.height * 2), Image.LANCZOS
+                    )
+                    buffer = io.BytesIO()
+                    picture.save(buffer, "PNG")
+                    image = buffer.getvalue()
+                boxes = engine.recognize(image, width=picture.width, height=picture.height)
                 if not boxes:
                     return "", False
                 centres = []
