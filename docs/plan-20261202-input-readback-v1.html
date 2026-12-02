@@ -237,14 +237,32 @@ OCR 得到 <code>after_text</code> → 按模式判定。任何一环不可靠 �
 </section>
 
 <section>
-<h2>11 · 待你确认</h2>
+<h2>11 · 当时待确认（已定稿）</h2>
 <table>
 <thead><tr><th style="width:60px">#</th><th>问题</th><th style="width:420px">建议</th></tr></thead>
 <tbody>
 <tr><td>Q1</td><td>R1 的开关先默认 off 还是 on（只记录）？</td><td>on：只写 evidence，不改行为，先拿 10–20 次真机数据</td></tr>
 <tr><td>Q2</td><td><code>not_verified</code> 时"停止本轮剩余动作"是否算 burst 提前结束？</td><td>算，复用现成的 <code>burst_aborted</code> 通道，理由写 <code>readback_not_verified</code></td></tr>
-<tr><td>Q3</td><td>多行文本的压缩规则</td><td><code>\s+</code> → 空、casefold；不做 NFC 之外的正规化</td></tr>
+<tr><td>Q3</td><td>多行文本的压缩规则</td><td><code>\s+</code> → 空、casefold；不做 NFC 之外的正规化 ✅ 采纳</td></tr>
 </tbody></table>
+</section>
+
+<section>
+<h2>12 · 真机校准记录（R1 已实施，2026-12-02）</h2>
+<p>规则没有放宽过。下面是 6 条真机回读记录把"裁剪/取帧"逐个逼出来的过程：每一行都是同一条规则在不同证据条件下的结果。</p>
+<table>
+<thead><tr><th style="width:52px">#</th><th style="width:210px">payload</th><th style="width:210px">框内读到</th><th style="width:110px">判定</th><th>真值 / 处置</th></tr></thead>
+<tbody>
+<tr><td>1</td><td><code>AirPods Pro</code></td><td><code>&lt; AirPodsPrd</code></td><td>not_verified</td><td>文字<b>对</b>了：框盖住整条搜索栏，OCR 把返回箭头 <code>‹</code>、清空按钮 <code>✕</code> 当字读。→ 裁剪四边内缩 4%</td></tr>
+<tr><td>2</td><td><code>AirPods Pro</code></td><td><code>AirPodsPro 节能模式 ◎ 搜索</code></td><td>not_verified</td><td>文字<b>对</b>了：框高 70 格，把下一行筛选栏 <code>全部 秒送 店铺 口碑</code>（y 0.56–0.94）也裁进来。→ 只取框内最上面一行</td></tr>
+<tr><td>3</td><td><code>AirPods Pro 2</code></td><td><code>AirPodsPro 2</code></td><td><b>verified</b></td><td>端到端首次通过（会话 <code>readback-r1d</code>，5/5 测试通过）</td></tr>
+<tr><td>4</td><td><code>AirPods Pro 2</code></td><td><code>AirPodsPro</code></td><td>not_verified</td><td>文字<b>对</b>了：本次 grounding 框只有 106×18 px，框到 <code>AirPodsPro</code> 就结束，<code>2</code> 在框外。→ 顶行贴边 → unknown（<code>box clips the field text</code>）；帧不再复用下一轮的那张</td></tr>
+<tr><td>5</td><td><code>lanyaerji</code>（蓝牙耳机）</td><td><code>Lanyaer</code></td><td>not_verified → unknown</td><td>当时确实还没提交成汉字，一瞬后屏幕上是 <b>蓝牙耳机</b>。→ 读到 payload 的严格前缀 → unknown（<code>input still being composed</code>）</td></tr>
+<tr><td>6</td><td><code>AirPods Pro 2</code></td><td><code></code>（空）</td><td>unknown</td><td>固件 ACK 早于 iOS 画字：动作刚返回就截图为空。→ 截图前等 1.0 s（<code>READBACK_SETTLE_S</code>）</td></tr>
+</tbody></table>
+<p><b>已真机验证</b>：内缩 4%、取顶行（第 3 条 verified；第 1、2、4 条在同一批真实帧/框上离线复核为 <code>verified</code>）。<br>
+<b>仅单测验证、尚未真机复跑</b>：贴边 → unknown、组合态 → unknown、截图前 settle（第 4–6 条的处置）。会话进行到 15:5x 时模型接口不再返回（最小 chat 请求空响应，两次 run 卡在首个动作前），这三条要等接口恢复后补跑。</p>
+<p><b>对 R2 的含义</b>：6 条里 4 条 <code>not_verified</code> 有 3 条是假阴性（裁剪），1 条是真阴性（拼音未提交）。假阴性已被搬到 <code>unknown</code>，但样本还不足以说"<code>not_verified</code> 就是内容不对"——R2 之前建议再攒 10 条左右真机记录，重点看 <code>not_verified</code> 是否全部对应真的内容不符。</p>
 </section>
 
 <footer>依据：<code>docs/SHOWCASE_RESULT_20261202-3.md</code>；现状核对：<code>actions/assertions.py:205,443,464</code>、<code>actions/shadow.py:85</code>、<code>agents/validator/execution_loop.py</code>（<code>_attempt_local_execution</code> / <code>_record_action_end</code>）；
