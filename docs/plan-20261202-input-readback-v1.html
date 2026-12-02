@@ -259,9 +259,10 @@ OCR 得到 <code>after_text</code> → 按模式判定。任何一环不可靠 �
 <tr><td>4</td><td><code>AirPods Pro 2</code></td><td><code>AirPodsPro</code></td><td>not_verified</td><td>文字<b>对</b>了：本次 grounding 框只有 106×18 px，框到 <code>AirPodsPro</code> 就结束，<code>2</code> 在框外。→ 顶行贴边 → unknown（<code>box clips the field text</code>）；帧不再复用下一轮的那张</td></tr>
 <tr><td>5</td><td><code>lanyaerji</code>（蓝牙耳机）</td><td><code>Lanyaer</code></td><td>not_verified → unknown</td><td>当时确实还没提交成汉字，一瞬后屏幕上是 <b>蓝牙耳机</b>。→ 读到 payload 的严格前缀 → unknown（<code>input still being composed</code>）</td></tr>
 <tr><td>6</td><td><code>AirPods Pro 2</code></td><td><code></code>（空）</td><td>unknown</td><td>固件 ACK 早于 iOS 画字：动作刚返回就截图为空。→ 截图前等 1.0 s（<code>READBACK_SETTLE_S</code>）</td></tr>
+<tr><td>7</td><td><code>AirPods</code>（微信搜索栏，已切换输入法）</td><td><code>Q AirPods</code></td><td>unknown → <b>verified</b></td><td>放大镜图标被 OCR 读成 <code>Q</code> 并与文字连成一个框。→ 字段高度的裁剪先放大 2 倍再 OCR（同一帧重放：<code>AirPods</code>，verified，0 次扩边，198 ms）</td></tr>
 </tbody></table>
 <p><b>已真机验证</b>：内缩 4%、取顶行（第 3 条 verified；第 1、2、4 条在同一批真实帧/框上离线复核为 <code>verified</code>）。<br>
-<b>仅单测验证、尚未真机复跑</b>：贴边 → unknown、组合态 → unknown、截图前 settle（第 4–6 条的处置）。会话进行到 15:5x 时模型接口不再返回（最小 chat 请求空响应，两次 run 卡在首个动作前），这三条要等接口恢复后补跑。</p>
+<b>仅单测验证、尚未真机复跑</b>：贴边 → unknown、组合态 → unknown、截图前 settle（第 4–6 条的处置；第 4 条与第 7 条已用归档帧重放复核）。会话进行到 15:5x 时模型接口不再返回（最小 chat 请求空响应，两次 run 卡在首个动作前），这三条要等接口恢复后补跑。</p>
 <p><b>对 R2 的含义</b>：6 条里 4 条 <code>not_verified</code> 有 3 条是假阴性（裁剪），1 条是真阴性（拼音未提交）。假阴性已被搬到 <code>unknown</code>，但样本还不足以说"<code>not_verified</code> 就是内容不对"——R2 之前建议再攒 10 条左右真机记录，重点看 <code>not_verified</code> 是否全部对应真的内容不符。</p>
 </section>
 
