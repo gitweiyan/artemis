@@ -266,6 +266,23 @@ OCR 得到 <code>after_text</code> → 按模式判定。任何一环不可靠 �
 <p><b>对 R2 的含义</b>：6 条里 4 条 <code>not_verified</code> 有 3 条是假阴性（裁剪），1 条是真阴性（拼音未提交）。假阴性已被搬到 <code>unknown</code>，但样本还不足以说"<code>not_verified</code> 就是内容不对"——R2 之前建议再攒 10 条左右真机记录，重点看 <code>not_verified</code> 是否全部对应真的内容不符。</p>
 </section>
 
+<section>
+<h2>13 · 回归集：真机裁剪冻结成用例</h2>
+<p>每条用例 = 一帧真实裁剪 + 当时的框 + payload + 判出来的结论。<code>tests/fixtures/readback/</code> 里存帧与 <code>cases.json</code>，用例在 <code>tests/unit/actions/test_readback_cases.py</code>。</p>
+<table>
+<thead><tr><th style="width:200px">用例</th><th style="width:120px">期望</th><th>锁住哪一条修法</th></tr></thead>
+<tbody>
+<tr><td><code>jd_wide_bar</code></td><td>verified</td><td>框盖住整条栏 + 下方筛选栏 → 只取顶行</td></tr>
+<tr><td><code>jd_clear_button</code></td><td>verified</td><td>右侧清除按钮 ✕ → 内缩 4% + 短裁剪放大 2 倍</td></tr>
+<tr><td><code>jd_narrow_clipped</code></td><td>verified（扩边 1 步）</td><td>框切掉尾部 → OCR 反馈扩边</td></tr>
+<tr><td><code>wechat_search_icon</code></td><td>verified</td><td>放大镜被读成 Q 且与文字粘连 → 放大 2 倍</td></tr>
+<tr><td><code>prefix_uncommitted</code></td><td>unknown</td><td>组合态前缀 → 不判 not_verified</td></tr>
+<tr><td><code>different_text</code></td><td>not_verified</td><td>负样本：字段里是别的文字，规则不许被放宽</td></tr>
+</tbody></table>
+<p><b>反向自证</b>（拆掉修法，回归集必须红）：关掉放大 → 2 条红；关掉"只取顶行" → 2 条红；关掉扩边 → 1 条红；恢复 → 6/6 全绿。</p>
+<p><b>扩充</b>：<code>uv run python tools/readback_cases.py --check</code> 不开 pytest 也能跑；<code>--collect --db traces/data_engine.db</code> 会把新跑出来的、带归档帧的回读记录自动补进用例集（期望值取当时记录的判定）。</p>
+</section>
+
 <footer>依据：<code>docs/SHOWCASE_RESULT_20261202-3.md</code>；现状核对：<code>actions/assertions.py:205,443,464</code>、<code>actions/shadow.py:85</code>、<code>agents/validator/execution_loop.py</code>（<code>_attempt_local_execution</code> / <code>_record_action_end</code>）；
 实测：<code>docs/plan-20261130-no-effect-grading.html</code>（回读裁剪与 240px 阈值）、<code>docs/plan-20261130-input-text-focus-chain.html</code>（聚焦链路）、2026-12-02 探针（帧滞后 0.2–2 s、OCR 小字误读）。</footer>
 </div></body></html>

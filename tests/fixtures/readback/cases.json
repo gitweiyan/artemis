@@ -1,0 +1,106 @@
+{
+ "cases": [
+  {
+   "id": "jd_wide_bar",
+   "frame": "jd_wide_bar.jpg",
+   "payload": "AirPods Pro 2",
+   "box": [
+    65,
+    91,
+    933,
+    161
+   ],
+   "mode": "replace",
+   "expected_state": "verified",
+   "expected_after_text": "AirPodsPro 2",
+   "expected_expand_steps": 0,
+   "note": "京东搜索栏：框盖住整条栏，顶行规则甩掉下方筛选栏（记录 2 的修法）",
+   "source": "traces/images/99530166a7c2277b7f4bc637c47e772192ce8a96f65db7d0a980b7d012533bbf.jpg"
+  },
+  {
+   "id": "jd_clear_button",
+   "frame": "jd_clear_button.jpg",
+   "payload": "AirPods Pro 2",
+   "box": [
+    65,
+    88,
+    936,
+    118
+   ],
+   "mode": "replace",
+   "expected_state": "verified",
+   "expected_after_text": "AirPodsPro 2",
+   "expected_expand_steps": 0,
+   "note": "京东搜索栏：右侧清除按钮 ✕ 曾被读成字符（记录 1 的修法：内缩 + 放大 2 倍）",
+   "source": "traces/images/8031c041f4a242d1e97aee557e4269560ba20294cac6b02cad753775775b6913.jpg"
+  },
+  {
+   "id": "jd_narrow_clipped",
+   "frame": "jd_narrow_clipped.jpg",
+   "payload": "AirPods Pro 2",
+   "box": [
+    68,
+    93,
+    325,
+    113
+   ],
+   "mode": "replace",
+   "expected_state": "verified",
+   "expected_after_text": "AirPodsPro 2",
+   "expected_expand_steps": 1,
+   "note": "京东窄框：框切掉尾部“2”，靠 OCR 反馈扩边一步补全（记录 4 的修法）",
+   "source": "traces/images/e79c317bf5dfe2d1c227b4a8c6ae400823f38986cd3e0f772838f18bdd0acf38.jpg"
+  },
+  {
+   "id": "wechat_search_icon",
+   "frame": "wechat_search_icon.jpg",
+   "payload": "AirPods",
+   "box": [
+    97,
+    71,
+    959,
+    126
+   ],
+   "mode": "replace",
+   "expected_state": "verified",
+   "expected_after_text": "AirPods",
+   "expected_expand_steps": 0,
+   "note": "微信搜索栏：放大镜曾被读成 Q 并与文字粘连（记录 7 的修法：短裁剪放大 2 倍）",
+   "source": "traces/images/9e66c7b56e0a101472e4b0e0d1ef8820993df7073156e397d4be756c713b5472.jpg"
+  },
+  {
+   "id": "prefix_uncommitted",
+   "frame": "prefix_uncommitted.jpg",
+   "payload": "AirPods Pro 2",
+   "box": [
+    68,
+    88,
+    917,
+    116
+   ],
+   "mode": "replace",
+   "expected_state": "unknown",
+   "expected_after_text": "AirPodsPro",
+   "expected_expand_steps": 0,
+   "note": "字段只有前缀：输入法组合态，判 unknown 而不是 not_verified（记录 5 的修法）",
+   "source": "traces/images/5449ff3d97ed8a6f0db2d5eff46ea21f22ef489402c02931e465854287faef21.jpg"
+  },
+  {
+   "id": "different_text",
+   "frame": "different_text.jpg",
+   "payload": "蓝牙耳机",
+   "box": [
+    65,
+    91,
+    933,
+    161
+   ],
+   "mode": "replace",
+   "expected_state": "not_verified",
+   "expected_after_text": "AirPodsPro 2",
+   "expected_expand_steps": 0,
+   "note": "字段里是另一段文字：这条要判 not_verified（负样本，防止规则被放宽）",
+   "source": "traces/images/99530166a7c2277b7f4bc637c47e772192ce8a96f65db7d0a980b7d012533bbf.jpg"
+  }
+ ]
+}
