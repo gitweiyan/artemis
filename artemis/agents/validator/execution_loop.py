@@ -375,6 +375,16 @@ async def _input_readback(
     )
     payload = verdict.as_dict()
     payload["frame_source"] = source
+    # Keep the frame the verdict actually read: the record's other frames are the ones the
+    # *plan* looked at (the field still held its old text), so without this a wrong verdict
+    # cannot be replayed — the replay reads the previous screen and disagrees with the run.
+    ctx = getattr(node, "ctx", None)
+    data_engine = getattr(ctx, "data_engine", None)
+    if data and data_engine is not None:
+        try:
+            payload["frame"] = data_engine.get_or_create_image(base64.b64decode(data))
+        except Exception as error:  # noqa: BLE001 - archiving is evidence, never a failure
+            logger.debug(f"Input readback: could not archive its frame: {error!r}")
     if payload["state"] == "unknown":
         logger.info(f"Input readback: unknown ({verdict.reason})")
     else:

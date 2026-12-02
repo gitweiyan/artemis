@@ -821,3 +821,106 @@ def test_a_stale_post_frame_is_replaced_by_a_live_capture(tmp_path, monkeypatch)
     assert sleeps == [1.0], "the phone must draw the keystrokes before the capture"
     assert outcome.readback is not None
     assert outcome.readback["frame_source"] == "capture"
+
+
+def test_an_input_action_archives_the_frame_it_read(tmp_path, monkeypatch):
+    """The verdict's evidence must stay replayable: the exact bytes it read are stored."""
+
+    from unittest.mock import patch
+
+    from artemis.agents.validator.categories import ValidationErrorCategory
+    from artemis.agents.validator.execution_loop import _process_action
+
+    shot = tmp_path / "after.png"
+    shot.write_bytes(b"frame-the-readback-read")
+    monkeypatch.setenv("ARTEMIS_SHADOW_ASSERTIONS", "0")
+    monkeypatch.setenv("ARTEMIS_INPUT_READBACK", "1")
+
+    archived: list[bytes] = []
+
+    class _Engine:
+        def get_or_create_image(self, image_bytes, ui_tree=None, ocr_result=None):
+            archived.append(image_bytes)
+            return "0123456789abcdef"
+
+    node = _readback_node()
+    node.ctx.data_engine = _Engine()
+
+    async def _gate(*_args, **_kwargs):
+        return True, ValidationErrorCategory.PIXEL_BYPASSED, ""
+
+    item = {
+        "action": "focus_and_input_text",
+        "normalized_coordinates": [500, 120],
+        "target_box": [100, 200, 600, 260],
+        "text": "AirPods Pro",
+    }
+    with patch("artemis.agents.validator.execution_loop._run_precondition_gate", _gate):
+        outcome = asyncio.run(
+            _process_action(
+                node,
+                SimpleNamespace(latest_screenshot=str(shot), current_step_id=None),
+                SimpleNamespace(resolve_target=lambda *_a: None),
+                item,
+                "focus_and_input_text",
+                "pre",
+                burst=False,
+            )
+        )
+
+    assert outcome.readback is not None
+    assert outcome.readback["frame"] == "0123456789abcdef"
+    assert archived == [b"frame-the-readback-read"], "the archived bytes are the ones it judged"
+
+
+def test_no_frame_means_nothing_to_archive(monkeypatch):
+    from unittest.mock import patch
+
+    from artemis.agents.validator.categories import ValidationErrorCategory
+    from artemis.agents.validator.execution_loop import _process_action
+
+    monkeypatch.setenv("ARTEMIS_INPUT_READBACK", "1")
+
+    class _Engine:
+        def __init__(self):
+            self.calls = 0
+
+        def get_or_create_image(self, *_args, **_kwargs):
+            self.calls += 1
+            return "unused"
+
+    node = _readback_node()
+    engine = _Engine()
+    node.ctx.data_engine = engine
+
+    async def _gate(*_args, **_kwargs):
+        return True, ValidationErrorCategory.PIXEL_BYPASSED, ""
+
+    async def _no_capture(*_args, **_kwargs):
+        return None
+
+    item = {
+        "action": "focus_and_input_text",
+        "normalized_coordinates": [500, 120],
+        "target_box": [100, 200, 600, 260],
+        "text": "AirPods Pro",
+    }
+    with (
+        patch("artemis.agents.validator.execution_loop._run_precondition_gate", _gate),
+        patch("artemis.agents.validator.execution_loop._capture_live_screenshot", _no_capture),
+        patch("artemis.agents.validator.execution_loop.asyncio.sleep", _no_capture),
+    ):
+        outcome = asyncio.run(
+            _process_action(
+                node,
+                SimpleNamespace(latest_screenshot=None, current_step_id=None),
+                SimpleNamespace(resolve_target=lambda *_a: None),
+                item,
+                "focus_and_input_text",
+                "pre",
+                burst=False,
+            )
+        )
+
+    assert outcome.readback is not None and outcome.readback["state"] == "unknown"
+    assert engine.calls == 0, "no frame, nothing to archive"
