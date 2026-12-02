@@ -64,14 +64,36 @@ footer{margin-top:20px;color:var(--muted);font-size:12.5px}
 
 <section>
 <h2>3 · 匹配语义（本轮要定的口径）</h2>
+<div class="lead"><b>先纠正一个我写错的规则：</b>不能把「框里有字且等于 payload」当成 replace 已成功——因为<b>原文可能就是同一个词</b>（京东顶部热词就是会变成 <code>AirPods</code>、<code>纸尿裤</code> 这样的词，和要输入的内容一模一样）。这时"框内有字"既可能是我们刚打进去的，也可能是本来就在那儿的。</div>
+
+<h3>3.1 判据必须是「文本 + 像素变化」两条腿</h3>
 <table>
-<thead><tr><th style="width:120px">模式</th><th style="width:150px">有可信 target_box</th><th style="width:150px">没有框</th><th>判据</th></tr></thead>
+<thead><tr><th style="width:200px">before 框内（OCR）</th><th style="width:170px">after 框内（OCR）</th><th style="width:130px">框内像素</th><th style="width:120px">判定</th><th>理由</th></tr></thead>
 <tbody>
-<tr><td><b>replace</b><br><span class="sub">clear_before_input=True</span></td><td><code>full</code>：框内（去空格、忽略大小写）<b>恰好等于</b>完整 payload</td><td><b>unknown</b>；区域 OCR 只作为诊断证据，不判 verified</td><td>旧热词仍在框里 → <b>not_verified</b>，不得因"框里有字"判成功</td></tr>
-<tr><td><b>append</b><br><span class="sub">clear_before_input=False</span></td><td><code>suffix</code> + <b>before 基线</b>：<code>after</code> 以完整 payload 结尾，且 <code>before</code> <b>不以</b>它结尾</td><td><b>unknown</b></td><td>原文已含该后缀 → <b>not_verified</b>（本次没有新增）</td></tr>
+<tr><td>空 / 占位符</td><td>== payload</td><td><b>有变化</b></td><td><b>verified</b></td><td>唯一能确证"这次写进去"的组合</td></tr>
+<tr><td>旧热词 ≠ payload</td><td>== payload</td><td><b>有变化</b></td><td><b>verified</b></td><td>旧内容被替换掉了</td></tr>
+<tr style="background:var(--badbg)"><td><b>== payload</b></td><td>== payload</td><td><b>无变化</b></td><td><b>unknown</b></td><td><b>无法区分"原本就是"与"输入了同样的内容"</b>——不可判成功，也不可判失败</td></tr>
+<tr><td><b>== payload</b></td><td>== payload</td><td>有变化（如占位符灰字 → 输入态黑字）</td><td>verified</td><td>像素证据说明字段状态变了</td></tr>
+<tr style="background:var(--badbg)"><td>任意</td><td>≠ payload</td><td>—</td><td><b>not_verified</b></td><td>内容不对（清空后没写进去 / 写错）</td></tr>
+<tr><td>—</td><td>—</td><td>—</td><td><b>unknown</b></td><td>没有可信 <code>target_box</code>（R3 起）</td></tr>
 </tbody></table>
-<p>共同要求：① 用**完整文本**（多行按 <code>\s+→""</code> 压缩后整体比较），不再截断 40 字符；② 超过 OCR 可靠长度的部分，宁可 <code>unknown</code>，不猜。</p>
-</section>
+<p><b>像素变化</b>用现有的 <code>changed()</code>，但作用在 <b><code>target_box</code> 裁剪</b>上，不是 240×240 的点窗；阈值沿用 <code>threshold=15</code>，变化面积门槛按框面积取（≥0.5%）。这样"灰占位符 → 黑输入文字"这种同字形、不同色的替换也能被算作变化。</p>
+
+<h3>3.2 append：要证明"这次新增"</h3>
+<table>
+<thead><tr><th style="width:240px">before 框内</th><th style="width:240px">after 框内</th><th style="width:120px">判定</th></tr></thead>
+<tbody>
+<tr><td>不以 payload 结尾</td><td>以 payload 结尾，且 <b>比 before 长</b></td><td><b>verified</b></td></tr>
+<tr style="background:var(--badbg)"><td>已经以 payload 结尾</td><td>与 before 相同（没有变长）</td><td><b>not_verified</b>（本次没有新增）</td></tr>
+<tr><td>任意</td><td>不以 payload 结尾</td><td><b>not_verified</b></td></tr>
+</tbody></table>
+
+<h3>3.3 共同要求</h3>
+<ul style="margin:6px 0 6px 20px;font-size:14.5px">
+<li>用<b>完整文本</b>（多行按 <code>\s+→""</code> 压缩后整体比较），不再截断 40 字符；</li>
+<li>超过 OCR 可靠长度的部分，宁可 <code>unknown</code>，不猜；</li>
+<li>「文本相同」永远不是成功证据，只能把结论降为 <code>unknown</code>；证明力来自<b>字段状态发生了变化</b>。</li>
+</ul>
 
 <section>
 <h2>4 · 数据流（复用已有帧，一次注入）</h2>
@@ -163,6 +185,8 @@ footer{margin-top:20px;color:var(--muted);font-size:12.5px}
 <tbody>
 <tr><td><code>replace with a box requires the exact payload</code></td><td>框内是旧热词 → <code>not_verified</code>；框内恰好是 payload → <code>verified</code></td></tr>
 <tr><td><code>append needs the text to be new</code></td><td>before 已经以 payload 结尾 → <code>not_verified</code>；before 无、after 有 → <code>verified</code></td></tr>
+<tr><td><code>an identical payload with no pixel change is unknown, not verified</code></td><td>before 框内已是 <code>AirPods</code>、after 也是 <code>AirPods</code>、框内像素无变化 → <code>unknown</code>（"原本就在"与"输入了同样内容"不可区分）</td></tr>
+<tr><td><code>a grey placeholder replaced by black text is verified</code></td><td>before 是占位符灰字、after 是输入态黑字、OCR 同为 payload，但框内像素有变化 → <code>verified</code></td></tr>
 <tr><td><code>a 60-character payload is not verified by its first 40</code></td><td>after 只有前 40 字符 → <code>not_verified</code>（不是 verified）</td></tr>
 <tr><td><code>multi-line payload compares the whole string</code></td><td>只出现第一行 → <code>not_verified</code></td></tr>
 <tr><td><code>no box means unknown, not a verdict</code></td><td>无 <code>target_box</code> → <code>unknown</code>（R3 开关下）</td></tr>
@@ -194,6 +218,7 @@ footer{margin-top:20px;color:var(--muted);font-size:12.5px}
 <tr><td>OCR 读不清小字（实测 <code>qa19</code>→<code>Aa10ga19</code>）</td><td>完整文本比对失败但长度接近 → <code>unknown</code>；不做模糊匹配，不降阈值</td></tr>
 <tr><td>CJK / 输入法组合态</td><td>本轮只覆盖 ASCII 与非组合态；CJK 走 Phase B（不在本次范围）</td></tr>
 <tr><td>空字段（无文本可读）</td><td>replace 后框内为空且 payload 非空 → <code>not_verified</code></td></tr>
+<tr><td><b>输入内容与原文相同</b>（热词/占位符与 payload 一致）</td><td>永远不给 <code>verified</code>，最多 <code>unknown</code>；需要"证明输入过"时只能靠像素变化（灰占位→黑字）。若连像素都没变，回读就不该假装知道</td></tr>
 <tr><td>把 <code>not_verified</code> 当强失败</td><td>R1 只记录；R2 只"停止本轮"，<b>不改动作成功/失败</b>，避免触发重试</td></tr>
 </tbody></table>
 </section>
