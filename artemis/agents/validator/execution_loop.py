@@ -326,6 +326,10 @@ TEXT_INPUT_ACTIONS = frozenset({"focus_and_input_text", "input_text"})
 #: after it that the next step has already run. Measured 2026-12-02: age 11.7 s, and the frame
 #: already showed the search-results page (OCR read "AIFOISHTO Z" off its small header text).
 READBACK_SLOT_MAX_AGE_S = 8.0
+#: Keystrokes are acknowledged by the firmware before the phone has drawn them: a capture taken
+#: the instant the action returns read an empty field (measured 2026-12-02). One settle, same
+#: order as the focus settle, before the live capture.
+READBACK_SETTLE_S = 1.0
 
 
 async def _input_readback(
@@ -357,6 +361,7 @@ async def _input_readback(
     if frame is not None and -SHADOW_FRAME_SLACK_S <= frame[1] <= READBACK_SLOT_MAX_AGE_S:
         data, age = frame
     else:
+        await asyncio.sleep(READBACK_SETTLE_S)
         data = await _capture_live_screenshot(_observation_port(node), "readback frame")
         age = 0.0
         source = "capture"

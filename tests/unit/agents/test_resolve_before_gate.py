@@ -785,9 +785,14 @@ def test_a_stale_post_frame_is_replaced_by_a_live_capture(tmp_path, monkeypatch)
 
     captures: list[str] = []
 
+    sleeps: list[float] = []
+
     async def _capture(_port, what):
         captures.append(what)
         return None
+
+    async def _sleep(seconds):
+        sleeps.append(seconds)
 
     item = {
         "action": "focus_and_input_text",
@@ -798,6 +803,7 @@ def test_a_stale_post_frame_is_replaced_by_a_live_capture(tmp_path, monkeypatch)
     with (
         patch("artemis.agents.validator.execution_loop._run_precondition_gate", _gate),
         patch("artemis.agents.validator.execution_loop._capture_live_screenshot", _capture),
+        patch("artemis.agents.validator.execution_loop.asyncio.sleep", _sleep),
     ):
         outcome = asyncio.run(
             _process_action(
@@ -812,5 +818,6 @@ def test_a_stale_post_frame_is_replaced_by_a_live_capture(tmp_path, monkeypatch)
         )
 
     assert captures == ["readback frame"], "a 12 s old frame is the next step's screen"
+    assert sleeps == [1.0], "the phone must draw the keystrokes before the capture"
     assert outcome.readback is not None
     assert outcome.readback["frame_source"] == "capture"
