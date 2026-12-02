@@ -1,0 +1,187 @@
+<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>回读异常升级（VLM 只建议）· 方案</title>
+<style>
+:root{--ink:#0f172a;--muted:#64748b;--line:#e2e8f0;--bad:#c1121f;--badbg:#fef2f2;--ok:#15803d;--okbg:#f0fdf4;--warn:#b45309}
+*{box-sizing:border-box}
+body{margin:0;background:#f1f3f6;color:var(--ink);font:16px/1.7 -apple-system,"PingFang SC",sans-serif}
+.wrap{max-width:1080px;margin:0 auto;padding:30px 20px 70px}
+h1{font-size:25px;margin:0 0 6px}
+.sub{color:var(--muted);font-size:13.5px}
+section{background:#fff;border:1px solid var(--line);border-radius:16px;padding:22px 26px;margin-top:20px}
+h2{font-size:20px;margin:0 0 12px;padding-bottom:8px;border-bottom:1px solid var(--line)}
+h3{font-size:16px;margin:16px 0 8px}
+table{width:100%;border-collapse:collapse;font-size:14px;margin:8px 0}
+th,td{border:1px solid var(--line);padding:7px 9px;text-align:left;vertical-align:top}
+th{background:#f8fafc}
+code{background:#eef2ff;border-radius:4px;padding:1px 5px;font-size:12.8px}
+.diagram{background:#fbfcfe;border:1px solid var(--line);border-radius:12px;padding:10px 8px;margin:10px 0}
+.lead{background:var(--badbg);border-left:5px solid var(--bad);border-radius:10px;padding:13px 15px;font-size:15px}
+.ok{background:var(--okbg);border-left:5px solid var(--ok);border-radius:10px;padding:13px 15px;font-size:15px}
+.warn{background:#fffbeb;border-left:5px solid var(--warn);border-radius:10px;padding:13px 15px;font-size:15px}
+footer{margin-top:20px;color:var(--muted);font-size:12.5px}
+</style></head><body><div class="wrap">
+
+<h1>回读异常升级（VLM 只建议）· 方案</h1>
+<div class="sub">配套决策：<code>docs/adr/ADR-022-readback-escalation.md</code> · 依据：2026-12-02 的 7 条真机回读记录 · 2026-12-03</div>
+
+<section>
+<h2>0 · 结论</h2>
+<div class="ok">只把 <code>not_verified</code> / <code>unknown</code> 这两档交给 VLM，让它回答两件事：<b>字段里现在是什么</b>、<b>建议下一步做什么</b>。
+建议只能落在 5 个封闭取值里，<b>永远不改动作的成功状态</b>——成功仍由下一轮观测判定。正常输入（<code>verified</code>）一次 LLM 都不调。</div>
+<table>
+<thead><tr><th style="width:170px">做</th><th>不做</th></tr></thead>
+<tbody>
+<tr><td>异常档升级：一次 VLM 调用，输入是已归档的回读帧 + 字段裁剪 + payload</td><td>不做"每次输入都问 LLM"</td></tr>
+<tr><td>输出 <code>observes</code> + <code>next</code>（5 个取值），超时/脏数据 → <code>observe_only</code></td><td>不让 LLM 决定动作成败、不碰 <code>ActionReceipt</code></td></tr>
+<tr><td><code>retype</code> / <code>clear_and_retype</code> 作为新的动作尝试（新 <code>action_id</code>，仍过 gate）</td><td>不做隐式重试、不做第二个决策中心</td></tr>
+<tr><td>升级的输入输出全进 record，可离线重放</td><td>不放宽比较规则（<code>==</code> 不变）</td></tr>
+</tbody></table>
+</section>
+
+<section>
+<h2>1 · 为什么只升级这两档</h2>
+<p>7 条真机记录里，"不通过"的 5 条混着两类完全不同的问题：</p>
+<table>
+<thead><tr><th style="width:70px">记录</th><th style="width:150px">实读</th><th style="width:110px">当时判定</th><th style="width:110px">真值</th><th>决定性的那一层</th></tr></thead>
+<tbody>
+<tr><td>1</td><td><code>&lt; AirPodsPrd</code></td><td>not_verified</td><td>对了</td><td>裁剪（内缩）✅已修</td></tr>
+<tr><td>2</td><td><code>AirPodsPro 节能模式 ◎ 搜索</code></td><td>not_verified</td><td>对了</td><td>裁剪（取顶行）✅已修</td></tr>
+<tr><td>4</td><td><code>AirPodsPro</code></td><td>not_verified</td><td>对了</td><td>裁剪（扩边）✅已修</td></tr>
+<tr><td>5</td><td><code>Lanyaer</code></td><td>unknown</td><td><b>不对</b></td><td><b>语义</b>：输入法组合态 ← 只能靠 VLM/提交动作</td></tr>
+<tr><td>6</td><td>（空）</td><td>unknown</td><td>看不清</td><td>时机（settle）✅已修</td></tr>
+<tr><td>7</td><td><code>Q AirPods</code></td><td>unknown</td><td>对了</td><td>缩放（2× 放大）✅已修</td></tr>
+</tbody></table>
+<p>裁剪类已由 6 条冻结用例兜住（<code>tests/fixtures/readback/</code>）。剩下的两档，确定性层只能报"不知道"，但下一轮又必须决定"继续 / 重打 / 放弃"——这正是 VLM 能补的位置：它不需要坐标，能看见"键盘还在候选态"、"弹层挡住了"、"这一页已经不是搜索页"。</p>
+<div class="warn"><b>为什么不放宽 <code>==</code></b>：记录 2、4 会被"包含"救对，但记录 5（拼音未提交）也会被判 <code>verified</code>；replace 模式还会失去"清空生效"的唯一判据（<code>旧词 AirPods Pro 2</code> 判通过）。用漏放失败换少报假阴性，方向相反。</div>
+</section>
+
+<section>
+<h2>2 · 流程</h2>
+<div class="diagram">
+<svg viewBox="0 0 1020 470" width="100%" height="470" font-family="-apple-system,PingFang SC,sans-serif" font-size="13">
+  <defs>
+    <marker id="a" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto">
+      <path d="M0,0 L0,6 L8,3 z" fill="#475569"/>
+    </marker>
+  </defs>
+  <!-- 1 输入动作 -->
+  <rect x="20" y="30" width="170" height="56" rx="10" fill="#eef2ff" stroke="#6366f1"/>
+  <text x="105" y="52" text-anchor="middle" fill="#312e81">输入动作完成</text>
+  <text x="105" y="70" text-anchor="middle" fill="#4f46e5" font-size="11.5">（已派发，receipt 已写）</text>
+  <line x1="190" y1="58" x2="232" y2="58" stroke="#475569" marker-end="url(#a)"/>
+
+  <!-- 2 回读 -->
+  <rect x="234" y="30" width="180" height="56" rx="10" fill="#f8fafc" stroke="#94a3b8"/>
+  <text x="324" y="52" text-anchor="middle">确定性回读</text>
+  <text x="324" y="70" text-anchor="middle" fill="#64748b" font-size="11.5">34–200 ms · 本地 · 可重放</text>
+  <line x1="414" y1="58" x2="452" y2="58" stroke="#475569" marker-end="url(#a)"/>
+
+  <!-- 3 三值 -->
+  <polygon points="520,20 600,58 520,96 440,58" fill="#fff7ed" stroke="#f59e0b"/>
+  <text x="520" y="54" text-anchor="middle">verified?</text>
+  <text x="520" y="72" text-anchor="middle" font-size="11.5" fill="#b45309">三值判定</text>
+
+  <!-- verified 分支 -->
+  <path d="M600,58 H690" stroke="#15803d" stroke-width="2" marker-end="url(#a)"/>
+  <text x="645" y="50" text-anchor="middle" fill="#15803d" font-size="12">是</text>
+  <rect x="692" y="30" width="300" height="56" rx="10" fill="#f0fdf4" stroke="#15803d"/>
+  <text x="842" y="52" text-anchor="middle" fill="#14532d">继续下一步（与今天完全一致）</text>
+  <text x="842" y="70" text-anchor="middle" fill="#15803d" font-size="11.5">零 LLM 调用 · 零额外延迟</text>
+
+  <!-- 否 分支 -->
+  <path d="M520,96 V132" stroke="#c1121f" stroke-width="2" marker-end="url(#a)"/>
+  <text x="530" y="118" fill="#c1121f" font-size="12">否（not_verified / unknown）</text>
+  <rect x="400" y="134" width="240" height="52" rx="10" fill="#fffbeb" stroke="#f59e0b"/>
+  <text x="520" y="156" text-anchor="middle">预算检查</text>
+  <text x="520" y="174" text-anchor="middle" font-size="11.5" fill="#b45309">每动作 ≤1 次 · 每 step ≤2 次</text>
+
+  <path d="M640,160 H700" stroke="#b45309" marker-end="url(#a)"/>
+  <text x="668" y="152" text-anchor="middle" font-size="11.5" fill="#b45309">超预算</text>
+  <rect x="702" y="136" width="290" height="48" rx="10" fill="#f8fafc" stroke="#94a3b8"/>
+  <text x="847" y="165" text-anchor="middle">observe_only（等于今天的行为）</text>
+
+  <path d="M520,186 V222" stroke="#475569" marker-end="url(#a)"/>
+  <rect x="380" y="224" width="280" height="58" rx="10" fill="#eef2ff" stroke="#6366f1"/>
+  <text x="520" y="246" text-anchor="middle">VLM 升级（一次调用）</text>
+  <text x="520" y="264" text-anchor="middle" font-size="11.5" fill="#4f46e5">整帧 + 字段裁剪 + payload + 状态原因 · 超时 3 s</text>
+
+  <path d="M660,253 H700" stroke="#b45309" marker-end="url(#a)"/>
+  <text x="678" y="245" text-anchor="middle" font-size="11.5" fill="#b45309">超时/脏</text>
+  <rect x="702" y="234" width="290" height="38" rx="10" fill="#f8fafc" stroke="#94a3b8"/>
+  <text x="847" y="258" text-anchor="middle" font-size="12.5">observe_only（降级，不报错）</text>
+
+  <path d="M520,282 V318" stroke="#475569" marker-end="url(#a)"/>
+  <rect x="380" y="320" width="280" height="48" rx="10" fill="#f8fafc" stroke="#94a3b8"/>
+  <text x="520" y="349" text-anchor="middle">封闭映射：next ∈ 5 个取值</text>
+
+  <path d="M520,368 V404" stroke="#475569" marker-end="url(#a)"/>
+  <rect x="330" y="406" width="380" height="48" rx="10" fill="#f0fdf4" stroke="#15803d"/>
+  <text x="520" y="428" text-anchor="middle" fill="#14532d">执行映射后的下一步（或什么都不做）</text>
+  <text x="520" y="446" text-anchor="middle" font-size="11.5" fill="#15803d">动作的 success / receipt 状态：不变</text>
+
+  <!-- 右侧说明 -->
+  <rect x="722" y="320" width="270" height="134" rx="10" fill="#fff" stroke="#cbd5e1" stroke-dasharray="5 4"/>
+  <text x="736" y="342" font-size="12.5" fill="#334155">next 的 5 个取值</text>
+  <text x="736" y="364" font-size="12" fill="#0f172a">continue · observe_only · retype</text>
+  <text x="736" y="384" font-size="12" fill="#0f172a">clear_and_retype · abort</text>
+  <text x="736" y="410" font-size="11.5" fill="#64748b">retype 家族 = 新的 action attempt</text>
+  <text x="736" y="428" font-size="11.5" fill="#64748b">（新 action_id，仍过 gate）</text>
+  <text x="736" y="446" font-size="11.5" fill="#64748b">成功由下一轮观测判定</text>
+</svg>
+</div>
+</section>
+
+<section>
+<h2>3 · 契约（ADR-022 §4 的可执行摘要）</h2>
+<table>
+<thead><tr><th style="width:110px">项</th><th>取值</th></tr></thead>
+<tbody>
+<tr><td>触发</td><td><code>state ∈ {not_verified, unknown}</code> 且 <code>ARTEMIS_READBACK_ESCALATION=1</code>（默认 0，先 shadow）且 预算未超</td></tr>
+<tr><td>输入</td><td>整帧（用已归档的回读帧）+ 字段裁剪（有框则给）+ <code>payload</code> + <code>mode</code> + <code>state/reason</code> + 最近一次动作（名字+坐标）</td></tr>
+<tr><td>输出</td><td><code>{"observes": str, "next": enum, "confidence": str}</code>；非 JSON / 缺字段 / 越界值 → <code>observe_only</code></td></tr>
+<tr><td>超时</td><td>3.0 s（可配），超时即 <code>observe_only</code>；不重试</td></tr>
+<tr><td>记录</td><td><code>readback.escalation = {model, prompt_version, latency_ms, observes, next, applied, frame}</code></td></tr>
+<tr><td>权限</td><td><b>不改</b> <code>success</code> / <code>ActionReceipt</code> / 断言结果；只改"下一步做什么"</td></tr>
+<tr><td>开关</td><td><code>ARTEMIS_READBACK_ESCALATION</code>（0/1）、<code>ARTEMIS_READBACK_ESCALATION_TIMEOUT</code></td></tr>
+</tbody></table>
+</section>
+
+<section>
+<h2>4 · 分三阶段上线</h2>
+<table>
+<thead><tr><th style="width:90px">阶段</th><th style="width:220px">做什么</th><th>验收</th></tr></thead>
+<tbody>
+<tr><td>P1 shadow</td><td>调用 + 记录，<b>不应用</b> <code>next</code></td><td>升级率、<code>next</code> 分布、超时率；<code>verified</code> 用例零调用</td></tr>
+<tr><td>P2 无副作用档</td><td>只应用 <code>continue</code> / <code>observe_only</code></td><td>真机 10 条：行为不回归、<code>applied_by_next_observation</code> 可测</td></tr>
+<tr><td>P3 重打档</td><td>应用 <code>retype</code> / <code>clear_and_retype</code> / <code>abort</code></td><td>重复注入计数 = 0；非幂等动作无隐式重试</td></tr>
+</tbody></table>
+</section>
+
+<section>
+<h2>5 · 测试</h2>
+<table>
+<thead><tr><th style="width:260px">用例</th><th>断言</th></tr></thead>
+<tbody>
+<tr><td><code>verified</code> 不触发</td><td>escalator 一次不被调用（6 条回归用例里 4 条 verified）</td></tr>
+<tr><td><code>unknown</code> 触发一次</td><td>调用 1 次，record 有 <code>escalation</code></td></tr>
+<tr><td>超时 / 脏 JSON / 越界 <code>next</code></td><td>一律 <code>observe_only</code>，动作结果不变</td></tr>
+<tr><td>预算：每动作 1 次、每 step 2 次</td><td>第 3 次不再调用</td></tr>
+<tr><td><code>retype</code> 应用</td><td>产生新 <code>action_id</code>，旧 record 不被改写</td></tr>
+</tbody></table>
+</section>
+
+<section>
+<h2>6 · 需要你确认的三点</h2>
+<table>
+<thead><tr><th style="width:70px">#</th><th>问题</th><th style="width:330px">推荐值</th></tr></thead>
+<tbody>
+<tr><td>Q1</td><td>默认开关：上线时默认 shadow（只记录）还是直接应用？</td><td><b>shadow</b>：先拿 10 条数据的触发率与 <code>next</code> 分布</td></tr>
+<tr><td>Q2</td><td><code>next</code> 是否需要 <code>clear_and_retype</code>（会动已输入内容）</td><td>需要，但只在 P3 应用；P2 之前它等同 <code>observe_only</code></td></tr>
+<tr><td>Q3</td><td>每 step 预算 2 次是否够</td><td>够：<code>verified</code> 不占额度，异常步骤通常只有 1 次输入</td></tr>
+</tbody></table>
+</section>
+
+<footer>证据来源：<code>docs/plan-20261202-input-readback-v1.html</code> §12（7 条真机记录）、<code>reports/视觉问题-20261202-grounding框位置.html</code>（框不可靠的三类）。
+未验证：VLM 在 448×973 帧上判读 12–20 px 字段文字的实际准确率——P1 shadow 阶段的第一批数据就是用来回答它的。</footer>
+</div></body></html>
