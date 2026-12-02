@@ -66,6 +66,11 @@ MODE_APPEND = "append"
 FRAME_SLACK_S = 1.0
 #: Below this, a crop cannot hold readable text; OCR on it would be a guess.
 MIN_CROP_PX = 8
+#: Trim this share off each side of the box before OCR. A field's own affordances sit on its
+#: edges — the search page's back arrow reads as "<", the clear button as "x" — and both join the
+#: field text in OCR ("< AirPodsPrd", "AirPodsPro x"). Measured 2026-12-02: 4% inset reads
+#: "AirPodsPro" where 0% reads "AirPodsPro x".
+BOX_INSET_RATIO = 0.04
 
 
 def enabled(env: dict[str, str] | None = None) -> bool:
@@ -160,6 +165,10 @@ def _crop(frame: bytes, box: tuple[int, int, int, int]) -> bytes | None:
     y0 = max(0, min(height - 1, round(top / 1000 * height)))
     x1 = max(x0 + 1, min(width, round(right / 1000 * width)))
     y1 = max(y0 + 1, min(height, round(bottom / 1000 * height)))
+    inset_x = round((x1 - x0) * BOX_INSET_RATIO)
+    inset_y = round((y1 - y0) * BOX_INSET_RATIO)
+    x0, y0 = x0 + inset_x, y0 + inset_y
+    x1, y1 = x1 - inset_x, y1 - inset_y
     if (x1 - x0) < MIN_CROP_PX or (y1 - y0) < MIN_CROP_PX:
         return None
     out = io.BytesIO()

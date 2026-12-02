@@ -148,3 +148,25 @@ def test_the_result_carries_its_evidence():
 def test_the_readback_records_by_default_and_can_be_switched_off():
     assert enabled({}) is True
     assert enabled({ENV_READBACK: "0"}) is False
+
+
+def test_the_box_is_inset_so_its_own_affordances_do_not_join_the_text():
+    """A field's back arrow and clear button read as glyphs; the crop must exclude them.
+
+    Measured 2026-12-02 on the JD search page: the grounding box spans the whole bar, OCR at 0%
+    inset returns "< AirPodsPrd" (back arrow) or "AirPodsPro x" (clear button); a 4% inset
+    returns "AirPodsPro".
+    """
+
+    seen: list[tuple[int, int]] = []
+
+    def _size_reading(crop_bytes):
+        image = Image.open(io.BytesIO(crop_bytes))
+        seen.append(image.size)
+        return "AirPods Pro"
+
+    frame = _frame(size=(1000, 1000))
+    # box is 800x100 px on a 1000x1000 frame; 4% of each side is 32 px horizontally, 4 px vertically
+    readback(_replace(target_box=[100, 400, 900, 500]), frame, ocr=_size_reading)
+
+    assert seen == [(800 - 2 * 32, 100 - 2 * 4)]
