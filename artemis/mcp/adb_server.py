@@ -376,9 +376,17 @@ async def focus_and_input_text(
     if len(coordinates) != 2:
         return "Error: coordinates must be [x, y]"
 
-    err = await _ensure_focus_at_coords(controller, coordinates[0], coordinates[1])
-    if err:
-        return f"Error focusing element: {err}"
+    focus_result = await _ensure_focus_at_coords(controller, coordinates[0], coordinates[1])
+    focus_error = getattr(focus_result, "error", None) if focus_result is not None else None
+    # Same rule as the in-process actuator: an append may continue past a dispatched tap whose
+    # only failure was "no visible change"; clearing may not (TOP1, 2026-12-02).
+    soft_no_effect = (
+        not clear_before_input
+        and focus_error is not None
+        and getattr(focus_result, "incident", None) == "no_effect"
+    )
+    if focus_error and not soft_no_effect:
+        return f"Error focusing element: {focus_error}"
 
     if clear_before_input:
         success = await controller.erase_text()
@@ -409,9 +417,11 @@ async def focus_and_clear_text(
     if len(coordinates) != 2:
         return "Error: coordinates must be [x, y]"
 
-    err = await _ensure_focus_at_coords(controller, coordinates[0], coordinates[1])
-    if err:
-        return f"Error focusing element: {err}"
+    focus_result = await _ensure_focus_at_coords(controller, coordinates[0], coordinates[1])
+    focus_error = getattr(focus_result, "error", None) if focus_result is not None else None
+    if focus_error:
+        # Never soft-allow here: this tool exists to destroy content.
+        return f"Error focusing element: {focus_error}"
 
     success = await controller.erase_text()
     return "Success" if success else "Failed"

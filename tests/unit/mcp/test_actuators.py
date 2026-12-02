@@ -528,3 +528,150 @@ async def test_input_text_uses_the_profile_text_policy():
     assert res.message.startswith("Typed 'shezhi'.")
     assert "transliterated from '设置'" in res.message
     assert typed == [("shezhi", False)]
+
+
+# --- TOP1: a dispatched focus tap that showed no effect must not abort an append ---------
+
+
+class _FocusController:
+    """A controller whose focus tap returns a chosen ``TapOutput``.
+
+    ``focused`` short-circuits ``ensure_focus_at_coords`` through the UI-tree check (the
+    "already focused, no tap needed" path); ``incident`` drives the tap result otherwise.
+    """
+
+    def __init__(self, incident=None, metrics=None, focused=False):
+        from third_party.mobile_use.controllers.types import TapOutput
+
+        message = "Tap failed at (540, 1200)"
+        if incident:
+            message = f"{message} · incident={incident}"
+        self.tap_output = TapOutput(error=message if incident else None, incident=incident, metrics=metrics)
+        self.focused = focused
+        self.calls: list[tuple] = []
+
+    async def get_ui_elements(self):
+        self.calls.append(("get_ui_elements",))
+        if not self.focused:
+            return []
+        return [
+            {
+                "text": "搜索",
+                "bounds": "[440,1100][640,1300]",
+                "focusable": "true",
+                "focused": "true",
+            }
+        ]
+
+    async def tap_at(self, x, y, **_kwargs):
+        self.calls.append(("tap_at", x, y))
+        return self.tap_output
+
+    async def type_text(self, text, clear_existing=True):
+        self.calls.append(("type_text", text, clear_existing))
+        return True
+
+    async def erase_text(self, nb_chars=None):
+        self.calls.append(("erase_text",))
+        return True
+
+    async def press_key(self, key):
+        self.calls.append(("press_key", key))
+        return True
+
+
+def _actuator_with(controller, monkeypatch):
+    from types import SimpleNamespace
+
+    from artemis.mcp.actuators.adb import AdbActuator
+    import artemis.mcp.actuators.adb as adb_module
+
+    monkeypatch.setattr(adb_module, "_FOCUS_SETTLE_S", 0.0)
+    ctx = SimpleNamespace(device=SimpleNamespace(device_width=1080, device_height=2400))
+    return AdbActuator(ctx, controller=controller)
+
+
+@pytest.mark.asyncio
+async def test_append_survives_a_focus_tap_that_shows_no_effect(monkeypatch):
+    """The click was dispatched; only its visual verification failed. Keep typing, keep evidence."""
+
+    controller = _FocusController("no_effect", {"crop_change": 0.0004})
+    actuator = _actuator_with(controller, monkeypatch)
+
+    res = await actuator.input_text("AirPods", (500, 500), clear_exist=False)
+
+    assert res.ok is True
+    assert [c[0] for c in controller.calls].count("type_text") == 1
+    assert "erase_text" not in [c[0] for c in controller.calls]
+    assert res.metrics["focus_crop_change"] == 0.0004
+    assert res.metrics["focus_tap_incident"] == "no_effect"
+    assert res.incident is None, "a recovered focus tap is not a failed action"
+
+
+@pytest.mark.asyncio
+async def test_replace_still_blocks_on_a_focus_tap_with_no_effect(monkeypatch):
+    """Clearing needs a focused field; without verification the clear could hit anything."""
+
+    controller = _FocusController("no_effect")
+    actuator = _actuator_with(controller, monkeypatch)
+
+    res = await actuator.input_text("AirPods", (500, 500), clear_exist=True)
+
+    assert res.ok is False
+    assert res.incident == "no_effect"
+    assert "type_text" not in [c[0] for c in controller.calls]
+    assert "erase_text" not in [c[0] for c in controller.calls]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("incident", ["pointer_missing", "pointer_not_centered", "screen_changed"])
+async def test_hard_focus_incidents_block_even_an_append(monkeypatch, incident):
+    controller = _FocusController(incident, {"error_px": 12.0})
+    actuator = _actuator_with(controller, monkeypatch)
+
+    res = await actuator.input_text("AirPods", (500, 500), clear_exist=False)
+
+    assert res.ok is False
+    assert res.incident == incident
+    assert res.metrics == {"error_px": 12.0}
+    assert "type_text" not in [c[0] for c in controller.calls]
+
+
+@pytest.mark.asyncio
+async def test_a_focus_error_without_an_incident_blocks_the_append(monkeypatch):
+    """Only a structured ``no_effect`` is recoverable; a bare error string is not."""
+
+    from third_party.mobile_use.controllers.types import TapOutput
+
+    controller = _FocusController()
+    controller.tap_output = TapOutput(error="Tap failed at (540, 1200)")
+    actuator = _actuator_with(controller, monkeypatch)
+
+    res = await actuator.input_text("AirPods", (500, 500), clear_exist=False)
+
+    assert res.ok is False
+    assert "type_text" not in [c[0] for c in controller.calls]
+
+
+@pytest.mark.asyncio
+async def test_an_already_focused_field_is_not_tapped(monkeypatch):
+    controller = _FocusController(focused=True)
+    actuator = _actuator_with(controller, monkeypatch)
+
+    res = await actuator.input_text("AirPods", (500, 500), clear_exist=False)
+
+    assert res.ok is True
+    assert "tap_at" not in [c[0] for c in controller.calls], "the UI tree said it is focused"
+    assert [c[0] for c in controller.calls].count("type_text") == 1
+
+
+@pytest.mark.asyncio
+async def test_focus_and_clear_text_never_soft_allows_a_no_effect(monkeypatch):
+    controller = _FocusController("no_effect")
+    actuator = _actuator_with(controller, monkeypatch)
+
+    res = await actuator.focus_and_clear_text(500, 500)
+
+    assert res.ok is False
+    assert res.incident == "no_effect"
+    assert "erase_text" not in [c[0] for c in controller.calls]

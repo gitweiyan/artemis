@@ -76,11 +76,23 @@ def find_element_at_coords(elements: list[dict], x: int, y: int) -> dict | None:
     return matching_element
 
 
-async def ensure_focus_at_coords(controller, x: int, y: int) -> str | None:
+#: How long to let the target settle after a focus tap. Unchanged in this round on purpose:
+#: a shorter wait would confound "the soft allow worked" with "the timing changed".
+_FOCUS_SETTLE_S = 1.0
+
+#: The one focus-tap incident the append path may continue past: the click was dispatched and
+#: only its *visual* verification failed (``relative_pointer`` calls ``click_abs()`` before
+#: ``verify_effect()``). Every other incident means the click did not land.
+SOFT_FOCUS_INCIDENT = "no_effect"
+
+
+async def ensure_focus_at_coords(controller, x: int, y: int):
     """Ensures the element at pixel [x, y] is focused, tapping only if needed.
 
-    Returns an error string on failure, ``None`` on success. Moved from
-    ``artemis.mcp.adb_server``.
+    Returns the raw ``TapOutput`` when a tap was needed, ``None`` when the UI tree already
+    reported the element as focused. The structured result is returned rather than its error
+    string because the caller must distinguish "dispatched but unchanged" from "never
+    dispatched" — a string search for ``no_effect`` cannot do that (2026-12-02).
     """
     try:
         elements = await controller.get_ui_elements()
@@ -92,12 +104,12 @@ async def ensure_focus_at_coords(controller, x: int, y: int) -> str | None:
         logger.warning(f"Failed to check focus status: {e}. Falling back to unconditional tap.")
 
     result = await controller.tap_at(x=x, y=y)
-    if hasattr(result, "error") and result.error:
-        return result.error
+    if getattr(result, "error", None):
+        return result
 
     # Wait for the UI to settle and keyboard to pop up after tapping
-    await asyncio.sleep(1.0)
-    return None
+    await asyncio.sleep(_FOCUS_SETTLE_S)
+    return result
 
 
 class AdbActuator:
@@ -235,6 +247,8 @@ class AdbActuator:
                     code=ActionCode.UNSUPPORTED,
                 )
         focus_app = foreground_app(self.ctx)
+        focus_result = None
+        focus_incident: str | None = None
         if target:
             nx, ny = target
             coords = [int(nx), int(ny)]
@@ -258,14 +272,31 @@ class AdbActuator:
                         metrics={"foreground": focus_app.describe()},
                     )
             x, y = self._to_px(nx, ny)
-            err = await ensure_focus_at_coords(self.controller, x, y)
-            if err:
-                return ActionResult.failure(
-                    "input_text",
-                    f"Error focusing element: {err}",
-                    detail=str(err),
-                    normalized_coordinates=coords,
+            focus_result = await ensure_focus_at_coords(self.controller, x, y)
+            focus_incident = getattr(focus_result, "incident", None) if focus_result else None
+            # Append-only recovery: the tap was dispatched, so "the screen did not change" is
+            # not a reason to abandon text we were about to add. Replacement is excluded —
+            # clearing needs a field we can point at.
+            soft_no_effect = (
+                not clear_exist
+                and focus_incident == SOFT_FOCUS_INCIDENT
+                and getattr(focus_result, "error", None) is not None
+            )
+            if focus_result is not None and getattr(focus_result, "error", None):
+                if not soft_no_effect:
+                    return ActionResult.failure(
+                        "input_text",
+                        f"Error focusing element: {focus_result.error}",
+                        detail=str(focus_result.error),
+                        incident=focus_incident,
+                        metrics=getattr(focus_result, "metrics", None),
+                        normalized_coordinates=coords,
+                    )
+                logger.info(
+                    "Focus tap on an append-only input reported no_effect; continuing with the"
+                    " click evidence kept (TOP1, 2026-12-02)."
                 )
+                await asyncio.sleep(_FOCUS_SETTLE_S)
             after_focus = foreground_app(self.ctx)
             if (
                 focus_app is not None
@@ -306,10 +337,19 @@ class AdbActuator:
 
         suffix = f" at [{coords[0]}, {coords[1]}] (normalized)." if coords else "."
         note = f" (transliterated from '{text}')" if typed != text else ""
+        focus_metrics: dict[str, float | str] = {}
+        if focus_result is not None and getattr(focus_result, "metrics", None):
+            focus_metrics = {
+                f"focus_{key}": value for key, value in dict(focus_result.metrics).items()
+            }
+        if focus_incident == SOFT_FOCUS_INCIDENT and focus_metrics:
+            # The recovered tap is evidence, not a failure: keep it beside the success.
+            focus_metrics["focus_tap_incident"] = SOFT_FOCUS_INCIDENT
         return ActionResult.success(
             "input_text",
             f"Typed '{typed}'{suffix}{note}",
             normalized_coordinates=coords,
+            metrics=focus_metrics or None,
         )
 
     async def clear_text(self) -> ActionResult:
@@ -562,12 +602,15 @@ class AdbActuator:
 
     async def focus_and_clear_text(self, nx: int, ny: int) -> ActionResult:
         x, y = self._to_px(nx, ny)
-        err = await ensure_focus_at_coords(self.controller, x, y)
-        if err:
+        focus_result = await ensure_focus_at_coords(self.controller, x, y)
+        if focus_result is not None and getattr(focus_result, "error", None):
+            # Clearing is destructive: a focus tap that showed no effect is never enough.
             return ActionResult.failure(
                 "focus_and_clear_text",
-                f"Error focusing element: {err}",
-                detail=str(err),
+                f"Error focusing element: {focus_result.error}",
+                detail=str(focus_result.error),
+                incident=getattr(focus_result, "incident", None),
+                metrics=getattr(focus_result, "metrics", None),
                 normalized_coordinates=[int(nx), int(ny)],
             )
         success = await self.controller.erase_text()
