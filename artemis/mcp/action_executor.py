@@ -381,13 +381,19 @@ class McpActionExecutor:
                 located = centre_in_grid(box)
                 record["point"] = located
                 record["point_source"] = "box_centre"
+        # The rectangle is evidence in its own right: it travels with the call whether or not
+        # the point moved. Keeping the write inside ``located != original`` dropped the box
+        # whenever the resolved point equalled the model's point (centre dispatch off: always;
+        # centre on: whenever the box centre lands on the model point), and the assertion then
+        # fell back to the full-width band (2026-11-30).
+        updated = {**args, "target": located}
         if located != original:
             record["model_point"] = original
-            updated = {**args, "target": located}
-            if box is not None:
-                updated["target_box"] = record["box"]
-            return updated, record
-        return args, record
+        if box is not None:
+            updated["target_box"] = record["box"]
+        if updated == args:
+            return args, record
+        return updated, record
 
     # --- Argument translation --------------------------------------------------------
 

@@ -154,3 +154,24 @@ def test_ask_explorer_uses_the_profile_grounding_locator(tmp_path):
     assert ok is True
     assert "normalized [250, 750]" in text
     assert "click(target=[250, 750]" in text
+
+
+def test_the_mcp_path_also_keeps_a_box_whose_centre_is_the_model_point(tmp_path, monkeypatch):
+    """The twin implementation had the same guard; both must keep the rectangle."""
+
+    monkeypatch.setenv("ARTEMIS_IOS_LOCATE_URL", "http://127.0.0.1:7862")
+    executor = _executor()
+    locator = _FakeLocator((0.5, 0.3))
+    locator.last_box = (0.4, 0.28, 0.6, 0.32)
+    locator.last_elapsed_ms = 5.0
+    _attach_locator(executor, locator)
+
+    args, record = asyncio.run(
+        executor._locate_coordinate_target(
+            "click", {"target": [500, 300], "target_description": "搜索框"}, _state(tmp_path)
+        )
+    )
+
+    assert args["target"] == [500, 300]
+    assert args.get("target_box") == [400, 280, 600, 320]
+    assert record["box"] == [400, 280, 600, 320]

@@ -124,3 +124,112 @@ def test_the_action_record_carries_the_box_and_its_centre(monkeypatch):
     assert record["box"] == [129, 92, 313, 112]
     assert args["target"] == [221, 102]
     assert args["target_box"] == [129, 92, 313, 112], "assertions crop the same rectangle"
+
+
+# --- The box survives even when the point does not move (2026-11-30) -----------------
+
+
+def _service_with_box(monkeypatch, *, box=JD_BOX, point=(0.25, 0.10)):
+    from artemis.actions.device_actions import DeviceActionService
+    from artemis.core.capabilities import (
+        CapabilityDeclaration,
+        CapabilityId,
+        CapabilityManifest,
+    )
+    from artemis.core.platform_extension import PlatformExtension
+
+    class _Locator:
+        last_elapsed_ms = 5.0
+        last_box = box
+
+        def locate(self, _image, _description):
+            return point
+
+    extension = PlatformExtension(
+        extension_id="test.grounding",
+        platform_family="test",
+        capabilities=CapabilityManifest(
+            adapter_id="test.grounding",
+            adapter_version="1",
+            declarations=(CapabilityDeclaration(CapabilityId.GROUNDING_LOCATE),),
+        ),
+        grounding=_Locator(),
+    )
+    ctx = SimpleNamespace(
+        device_session=SimpleNamespace(adapter_state={"platform_extension": extension})
+    )
+    monkeypatch.setattr("pathlib.Path.read_bytes", lambda self: b"frame")
+    return DeviceActionService(ctx, port=object()), SimpleNamespace(latest_screenshot="x.jpg")
+
+
+def test_locate_preserves_box_when_resolved_point_matches_original(monkeypatch):
+    """`located == original` must not throw away the rectangle the locator returned.
+
+    With centre dispatch off, the resolved point is by definition the model's own point, so
+    the old ``if located != original:`` guard dropped **every** box — and the assertion then
+    fell back to the full-width band. The box is evidence; it does not depend on the point
+    moving.
+    """
+
+    monkeypatch.setenv(ENV_CENTRE, "0")
+    # The locator agrees with the model point exactly: that is the `located == original`
+    # branch — reached whenever the centre is off and both see the same place, or whenever
+    # the box centre happens to land on the model's point.
+    service, state = _service_with_box(monkeypatch, point=(0.5, 0.3))
+
+    args, record = asyncio.run(
+        service._locate_coordinate_target(
+            "click", {"target": [500, 300], "target_description": "京东搜索框"}, state
+        )
+    )
+
+    assert args["target"] == [500, 300], "the point did not move: nothing to rewrite"
+    assert record["box"] == [129, 92, 313, 112]
+    assert args["target_box"] == [129, 92, 313, 112], "the box must travel with the call"
+
+
+def test_a_box_centred_on_the_model_point_keeps_the_box(monkeypatch):
+    """Centring on: the centre equals the model's point, so the point stays and the box must not vanish."""
+
+    monkeypatch.delenv(ENV_CENTRE, raising=False)
+    service, state = _service_with_box(monkeypatch, box=(0.4, 0.28, 0.6, 0.32), point=(0.5, 0.3))
+
+    args, record = asyncio.run(
+        service._locate_coordinate_target(
+            "click", {"target": [500, 300], "target_description": "搜索框"}, state
+        )
+    )
+
+    assert args["target"] == [500, 300]
+    assert args.get("target_box") == [400, 280, 600, 320]
+
+
+def test_centring_still_moves_the_point_and_keeps_the_box(monkeypatch):
+    """The branch that already worked must keep working."""
+
+    monkeypatch.delenv(ENV_CENTRE, raising=False)
+    service, state = _service_with_box(monkeypatch)
+
+    args, record = asyncio.run(
+        service._locate_coordinate_target(
+            "click", {"target": [500, 500], "target_description": "京东搜索框"}, state
+        )
+    )
+
+    assert args["target"] == [221, 102]
+    assert args["target_box"] == [129, 92, 313, 112]
+    assert record["point_source"] == "box_centre"
+
+
+def test_no_box_means_no_target_box_key(monkeypatch):
+    monkeypatch.delenv(ENV_CENTRE, raising=False)
+    service, state = _service_with_box(monkeypatch, box=None)
+
+    args, record = asyncio.run(
+        service._locate_coordinate_target(
+            "click", {"target": [500, 500], "target_description": "搜索框"}, state
+        )
+    )
+
+    assert "target_box" not in args
+    assert "box" not in record
