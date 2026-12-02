@@ -1,0 +1,150 @@
+# Copyright 2026 Google LLC
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+"""Input Readback v1: after == payload is the verdict (2026-12-02).
+
+The rule the operator set: after a dispatched input, crop the field with the grounding box and
+OCR it. replace → exact match, append → suffix match, and anything that keeps us from reading
+the field honestly is ``unknown`` rather than a verdict.
+"""
+
+from __future__ import annotations
+
+import io
+
+import pytest
+from PIL import Image
+
+from artemis.actions.readback import (
+    ENV_READBACK,
+    MODE_APPEND,
+    MODE_REPLACE,
+    STATE_NOT_VERIFIED,
+    STATE_UNKNOWN,
+    STATE_VERIFIED,
+    enabled,
+    input_mode,
+    normalize,
+    readback,
+)
+
+BOX = [100, 200, 600, 260]
+
+
+def _frame(size=(800, 400)) -> bytes:
+    buffer = io.BytesIO()
+    Image.new("RGB", size, (250, 250, 250)).save(buffer, "PNG")
+    return buffer.getvalue()
+
+
+def _replace(**extra):
+    item = {"action": "focus_and_input_text", "clear_before_input": True, "text": "AirPods Pro",
+            "target_box": BOX}
+    item.update(extra)
+    return item
+
+
+def _append(**extra):
+    item = {"action": "focus_and_input_text", "clear_before_input": False, "text": "AirPods Pro",
+            "target_box": BOX}
+    item.update(extra)
+    return item
+
+
+def test_ocr_spacing_and_case_do_not_decide_the_verdict():
+    assert normalize("  AirPods   Pro ") == normalize("airpodspro")
+
+
+def test_the_mode_comes_from_whichever_field_the_action_carries():
+    assert input_mode({"action": "focus_and_input_text", "clear_before_input": True}) == MODE_REPLACE
+    assert input_mode({"action": "focus_and_input_text", "clear_before_input": False}) == MODE_APPEND
+    assert input_mode({"action": "input_text", "clear_exist": True}) == MODE_REPLACE
+    assert input_mode({"action": "focus_and_input_text"}) == MODE_APPEND, "the Operator verb defaults to append"
+
+
+def test_replace_is_verified_only_when_the_field_equals_the_payload(monkeypatch):
+    assert readback(_replace(), _frame(), ocr=lambda _c: "airpods pro").state == STATE_VERIFIED
+    assert readback(_replace(), _frame(), ocr=lambda _c: "AirPods Pro Max").state == STATE_NOT_VERIFIED
+    assert readback(_replace(), _frame(), ocr=lambda _c: "旧查询").state == STATE_NOT_VERIFIED
+
+
+def test_append_is_verified_by_its_suffix():
+    assert readback(_append(), _frame(), ocr=lambda _c: "已选 红色 AirPods Pro").state == STATE_VERIFIED
+    assert readback(_append(), _frame(), ocr=lambda _c: "AirPods Pro Max").state == STATE_NOT_VERIFIED
+
+
+def test_the_full_payload_is_compared_not_its_first_40_characters():
+    payload = "a" * 40 + "b" * 20
+    item = _replace(text=payload)
+
+    assert readback(item, _frame(), ocr=lambda _c: "a" * 40).state == STATE_NOT_VERIFIED
+    assert readback(item, _frame(), ocr=lambda _c: payload).state == STATE_VERIFIED
+
+
+def test_a_multiline_payload_is_compared_as_a_whole():
+    item = _replace(text="AirPods Pro\n红色")
+
+    assert readback(item, _frame(), ocr=lambda _c: "AirPods Pro 红色").state == STATE_VERIFIED
+    assert readback(item, _frame(), ocr=lambda _c: "AirPods Pro").state == STATE_NOT_VERIFIED
+
+
+@pytest.mark.parametrize(
+    "item, frame, ocr, reason",
+    [
+        (_replace(target_box=None), _frame(), lambda _c: "AirPods Pro", "no trustworthy target_box"),
+        (_replace(target_box=[0, 0, 1000, 1000][:2]), _frame(), lambda _c: "x", "no trustworthy target_box"),
+        (_replace(), None, lambda _c: "AirPods Pro", "no after frame"),
+        (_replace(), _frame(), None, "no OCR available"),
+        (_replace(text=""), _frame(), lambda _c: "x", "empty payload"),
+    ],
+)
+def test_unreliable_evidence_is_unknown_never_a_verdict(item, frame, ocr, reason):
+    result = readback(item, frame, ocr=ocr)
+
+    assert result.state == STATE_UNKNOWN
+    assert result.reason == reason
+
+
+def test_a_stale_frame_is_unknown():
+    result = readback(_replace(), _frame(), ocr=lambda _c: "AirPods Pro", frame_age_s=-3.0)
+
+    assert result.state == STATE_UNKNOWN
+    assert "predates" in result.reason
+
+
+def test_a_box_too_small_to_read_is_unknown():
+    result = readback(_replace(target_box=[0, 0, 3, 3]), _frame(), ocr=lambda _c: "x")
+
+    assert result.state == STATE_UNKNOWN
+
+
+def test_a_failing_ocr_engine_is_unknown_not_a_failure():
+    def _boom(_crop):
+        raise RuntimeError("engine crashed")
+
+    assert readback(_replace(), _frame(), ocr=_boom).state == STATE_UNKNOWN
+
+
+def test_the_result_carries_its_evidence():
+    result = readback(_replace(), _frame(), ocr=lambda _c: "airpodspro")
+
+    assert result.as_dict()["state"] == STATE_VERIFIED
+    assert result.as_dict()["box"] == BOX
+    assert result.as_dict()["after_text"] == "airpodspro"
+    assert result.verified is True
+
+
+def test_the_readback_records_by_default_and_can_be_switched_off():
+    assert enabled({}) is True
+    assert enabled({ENV_READBACK: "0"}) is False

@@ -598,3 +598,121 @@ def test_a_missing_description_is_the_model_s_fault_and_is_expected():
 
     assert resolve["reason"] == "no_description"
     assert resolve["expected"] is True, "a coordinate target owes a description"
+
+
+# --- Input Readback v1 (R1): recorded as evidence, never as a verdict on success -------------
+
+
+def _readback_node():
+    class _Node:
+        safety_gate = None
+
+        def __init__(self):
+            self.ctx = SimpleNamespace(
+                data_engine=None,
+                device=SimpleNamespace(device_width=1080, device_height=2400),
+            )
+
+        async def _exec_action(self, *_args):
+            return True, ""
+
+    return _Node()
+
+
+def test_an_input_action_records_its_readback(tmp_path, monkeypatch):
+    from unittest.mock import patch
+
+    from artemis.agents.validator.categories import ValidationErrorCategory
+    from artemis.agents.validator.execution_loop import _process_action
+
+    shot = tmp_path / "after.png"
+    shot.write_bytes(b"\x89PNG\r\n\x1a\n")  # not decodable: the verdict must be unknown, not crash
+    monkeypatch.setenv("ARTEMIS_SHADOW_ASSERTIONS", "0")
+    monkeypatch.setenv("ARTEMIS_INPUT_READBACK", "1")
+
+    async def _gate(*_args, **_kwargs):
+        return True, ValidationErrorCategory.PIXEL_BYPASSED, ""
+
+    item = {
+        "action": "focus_and_input_text",
+        "normalized_coordinates": [500, 120],
+        "target_box": [100, 200, 600, 260],
+        "clear_before_input": True,
+        "text": "AirPods Pro",
+    }
+    with patch("artemis.agents.validator.execution_loop._run_precondition_gate", _gate):
+        outcome = asyncio.run(
+            _process_action(
+                _readback_node(),
+                SimpleNamespace(latest_screenshot=str(shot), current_step_id=None),
+                SimpleNamespace(resolve_target=lambda *_a: None),
+                item,
+                "focus_and_input_text",
+                "pre",
+                burst=False,
+            )
+        )
+
+    assert outcome.success is True, "the readback must not change the action outcome"
+    assert outcome.readback is not None
+    assert outcome.readback["state"] == "unknown", "an undecodable frame cannot be a verdict"
+    assert outcome.readback["mode"] == "replace"
+
+
+def test_a_non_input_action_records_no_readback(monkeypatch):
+    from unittest.mock import patch
+
+    from artemis.agents.validator.categories import ValidationErrorCategory
+    from artemis.agents.validator.execution_loop import _process_action
+
+    monkeypatch.setenv("ARTEMIS_INPUT_READBACK", "1")
+
+    async def _gate(*_args, **_kwargs):
+        return True, ValidationErrorCategory.PIXEL_BYPASSED, ""
+
+    with patch("artemis.agents.validator.execution_loop._run_precondition_gate", _gate):
+        outcome = asyncio.run(
+            _process_action(
+                _readback_node(),
+                SimpleNamespace(latest_screenshot=None, current_step_id=None),
+                SimpleNamespace(resolve_target=lambda *_a: None),
+                {"action": "tap", "normalized_coordinates": [500, 500]},
+                "tap",
+                "pre",
+                burst=False,
+            )
+        )
+
+    assert outcome.readback is None
+
+
+def test_the_readback_can_be_switched_off(monkeypatch):
+    from unittest.mock import patch
+
+    from artemis.agents.validator.categories import ValidationErrorCategory
+    from artemis.agents.validator.execution_loop import _process_action
+
+    monkeypatch.setenv("ARTEMIS_INPUT_READBACK", "0")
+
+    async def _gate(*_args, **_kwargs):
+        return True, ValidationErrorCategory.PIXEL_BYPASSED, ""
+
+    with patch("artemis.agents.validator.execution_loop._run_precondition_gate", _gate):
+        outcome = asyncio.run(
+            _process_action(
+                _readback_node(),
+                SimpleNamespace(latest_screenshot=None, current_step_id=None),
+                SimpleNamespace(resolve_target=lambda *_a: None),
+                {
+                    "action": "focus_and_input_text",
+                    "normalized_coordinates": [500, 120],
+                    "target_box": [100, 200, 600, 260],
+                    "text": "x",
+                },
+                "focus_and_input_text",
+                "pre",
+                burst=False,
+            )
+        )
+
+    assert outcome.readback is None

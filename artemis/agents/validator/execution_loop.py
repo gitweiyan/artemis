@@ -90,6 +90,9 @@ class _ActionOutcome:
     #: separate field: writing ``post_screenshot_b64`` would make the loop archive it and
     #: change the run (ADR-021 A5 is inert).
     shadow_after_b64: str | None = None
+    #: Input Readback v1 verdict (record only in R1): the field's text read back from the
+    #: post frame. Never changes ``success`` — see ``actions/readback.py``.
+    readback: dict[str, Any] | None = None
 
 
 async def _run_precondition_gate(
@@ -271,6 +274,24 @@ async def _verify_after(
 SHADOW_FRAME_SLACK_S = 1.0
 
 
+def _post_frame(state: Any, since: float | None = None) -> tuple[str, float] | None:
+    """The executor's own post frame and how old it is, without any switch gate.
+
+    ``since`` is the action's start: the age is negative when the frame predates it, which is
+    exactly what the readback needs to refuse (the capture card lags 0.2–2 s).
+    """
+
+    path = getattr(state, "latest_screenshot", None)
+    if not path:
+        return None
+    try:
+        file = Path(path)
+        mtime = file.stat().st_mtime
+        return base64.b64encode(file.read_bytes()).decode(), mtime - (since or mtime)
+    except (OSError, ValueError, TypeError):
+        return None
+
+
 def _shadow_frame(state: Any, since: float | None = None) -> str | None:
     """The post frame the executor already wrote (``state.latest_screenshot``).
 
@@ -287,20 +308,61 @@ def _shadow_frame(state: Any, since: float | None = None) -> str | None:
             return None
     except Exception:  # noqa: BLE001 - a missing switch helper means "off"
         return None
-    path = getattr(state, "latest_screenshot", None)
-    if not path:
+    frame = _post_frame(state, since)
+    if frame is None:
         return None
+    data, age = frame
+    if since is not None and age < -SHADOW_FRAME_SLACK_S:
+        logger.debug(f"Shadow: dropping stale post frame ({-age:.1f}s older than the action)")
+        return None
+    return data
+
+
+#: The verbs that put text into a field (operator verb and canonical name).
+TEXT_INPUT_ACTIONS = frozenset({"focus_and_input_text", "input_text"})
+
+
+def _input_readback(
+    state: Any, action_item: dict, action_name: str, started_at: float
+) -> dict[str, Any] | None:
+    """Read the field back from the frame the observation already captured (R1: record only).
+
+    No extra capture, no extra grounding: ``state.latest_screenshot`` is the post frame the
+    executor wrote. The verdict is evidence on the action record; it never touches ``success``,
+    retries or escalation — that is what makes R1 safe to leave on.
+    """
+
     try:
-        file = Path(path)
-        if since is not None and file.stat().st_mtime < since - SHADOW_FRAME_SLACK_S:
-            logger.debug(
-                f"Shadow: dropping stale post frame {file.name}"
-                f" ({since - file.stat().st_mtime:.1f}s older than the action)"
-            )
+        from artemis.actions.readback import enabled as readback_enabled
+        from artemis.actions.readback import readback as readback_verdict
+
+        if not readback_enabled():
             return None
-        return base64.b64encode(file.read_bytes()).decode()
-    except (OSError, ValueError, TypeError):
+    except Exception:  # noqa: BLE001 - a missing module means "off"
         return None
+    if str(action_name) not in TEXT_INPUT_ACTIONS:
+        return None
+    frame = _post_frame(state, started_at)
+    if frame is None:
+        data, age = None, None
+    else:
+        data, age = frame
+    from artemis.actions.shadow import ocr_reader
+
+    verdict = readback_verdict(
+        action_item,
+        base64.b64decode(data) if data else None,
+        ocr=ocr_reader(),
+        frame_age_s=age,
+    )
+    payload = verdict.as_dict()
+    if payload["state"] == "unknown":
+        logger.info(f"Input readback: unknown ({verdict.reason})")
+    else:
+        logger.info(
+            f"Input readback: {payload['state']} ({verdict.mode}, read '{payload['after_text'][:40]}')"
+        )
+    return payload
 
 
 #: ``ARTEMIS_RESOLVE_BEFORE_GATE=0`` keeps the 2026-11 behaviour (gate on the model point).
@@ -495,6 +557,8 @@ async def _process_action(
 
     if outcome.shadow_after_b64 is None:
         outcome.shadow_after_b64 = _shadow_frame(state, since=started_at)
+
+    outcome.readback = _input_readback(state, action_item, action_name, started_at)
 
     if not outcome.success:
         degradations.record(
@@ -738,6 +802,9 @@ def _record_action_end(
             )
             if shadow is not None:
                 payload["assertions_shadow"] = shadow
+        if outcome.readback is not None:
+            # Input Readback v1 (R1): evidence only — success, retry and escalation untouched.
+            payload["readback"] = outcome.readback
         ctx.data_engine.record_trace(
             type="action",
             name=action_name,

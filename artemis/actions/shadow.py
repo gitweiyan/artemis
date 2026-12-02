@@ -32,7 +32,7 @@ from typing import Any, Callable
 
 from artemis.actions.assertions import Assertion, evaluate, infer_assertions
 
-__all__ = ["ENV_SHADOW", "enabled", "verdicts"]
+__all__ = ["ENV_SHADOW", "enabled", "ocr_reader", "verdicts"]
 
 ENV_SHADOW = "ARTEMIS_SHADOW_ASSERTIONS"
 
@@ -71,6 +71,12 @@ def _ocr() -> Callable[[bytes], str] | None:
         reader = None
     _ocr_cache.append(reader)
     return reader
+
+
+def ocr_reader() -> Callable[[bytes], str] | None:
+    """The shared OCR reader (built once); ``None`` when no engine is available."""
+
+    return _ocr()
 
 
 def _decode(frame_b64: str | None) -> bytes | None:
