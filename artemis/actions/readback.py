@@ -40,6 +40,7 @@ from typing import Any, Callable
 from PIL import Image
 
 __all__ = [
+    "BOX_INSET_RATIO",
     "ENV_READBACK",
     "MODE_APPEND",
     "MODE_REPLACE",
@@ -47,6 +48,7 @@ __all__ = [
     "STATE_UNKNOWN",
     "STATE_VERIFIED",
     "Readback",
+    "default_reader",
     "enabled",
     "input_mode",
     "normalize",
@@ -137,6 +139,53 @@ class Readback:
             "box_source": self.box_source,
             "frame_age_s": self.frame_age_s,
         }
+
+
+_reader_cache: list[Callable[[bytes], str] | None] = []
+
+
+def default_reader() -> Callable[[bytes], str] | None:
+    """OCR for a *field crop*: the topmost text line, not everything in the box.
+
+    A grounding box drawn on a search bar routinely covers the row beneath it too — the JD search
+    page's filter chips ("全部 秒送 店铺 口碑") were inside the box, and joining every line made a
+    correct input read as "AirPodsPro 全部 秒送 店铺". An input field's own text is the highest
+    line inside its box, so that line is what the readback compares.
+    """
+
+    if _reader_cache:
+        return _reader_cache[0]
+    reader: Callable[[bytes], str] | None = None
+    try:
+        from artemis.perception.ocr_engine import default_ocr_engine
+
+        engine = default_ocr_engine()
+        if engine is not None:
+
+            def reader(image: bytes) -> str:
+                size = Image.open(io.BytesIO(image)).size
+                boxes = engine.recognize(image, width=size[0], height=size[1])
+                if not boxes:
+                    return ""
+                centres = []
+                heights = []
+                for found in boxes:
+                    box = getattr(found, "box", None) or (0.0, 0.0, 0.0, 0.0)
+                    centres.append((box[1] + box[3]) / 2)
+                    heights.append(abs(box[3] - box[1]))
+                ordered = sorted(heights)
+                typical = ordered[len(ordered) // 2] or 0.05
+                top = min(centres)
+                line = sorted(
+                    (found for found, centre in zip(boxes, centres) if centre <= top + typical / 2),
+                    key=lambda found: getattr(found, "box", (0, 0, 0, 0))[0],
+                )
+                return " ".join(getattr(found, "text", "") for found in line)
+
+    except Exception:  # noqa: BLE001 - a missing engine must not fail the run
+        reader = None
+    _reader_cache.append(reader)
+    return reader
 
 
 def _box(action_item: dict[str, Any]) -> tuple[int, int, int, int] | None:

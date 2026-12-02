@@ -170,3 +170,51 @@ def test_the_box_is_inset_so_its_own_affordances_do_not_join_the_text():
     readback(_replace(target_box=[100, 400, 900, 500]), frame, ocr=_size_reading)
 
     assert seen == [(800 - 2 * 32, 100 - 2 * 4)]
+
+
+def _text_box(text, box):
+    from types import SimpleNamespace
+
+    return SimpleNamespace(text=text, box=box)
+
+
+def test_the_field_line_wins_over_the_row_below_it(monkeypatch):
+    """The JD search bar's grounding box also covers the filter chips row.
+
+    Measured 2026-12-02: crop (360x63) returned "AirPodsPro" at y 0.00-0.19 and "全部 秒送 店铺
+    口碑" at y 0.56-0.94. Joining them made a correct input read as not_verified.
+    """
+
+    from artemis.actions import readback as module
+    from artemis.perception import ocr_engine
+
+    class _Engine:
+        def recognize(self, _image, width=0, height=0):
+            return [
+                _text_box("AirPodsPro", (0.07, 0.0, 0.26, 0.19)),
+                _text_box("全部", (0.0, 0.56, 0.12, 0.94)),
+                _text_box("秒送", (0.29, 0.59, 0.42, 0.94)),
+                _text_box("店铺", (0.60, 0.63, 0.70, 0.94)),
+            ]
+
+    monkeypatch.setattr(module, "_reader_cache", [])
+    monkeypatch.setattr(ocr_engine, "default_ocr_engine", lambda: _Engine())
+
+    assert module.default_reader()(_frame()) == "AirPodsPro"
+
+
+def test_a_single_line_crop_is_returned_whole(monkeypatch):
+    from artemis.actions import readback as module
+    from artemis.perception import ocr_engine
+
+    class _Engine:
+        def recognize(self, _image, width=0, height=0):
+            return [
+                _text_box("AirPods", (0.05, 0.2, 0.45, 0.8)),
+                _text_box("Pro", (0.50, 0.2, 0.75, 0.8)),
+            ]
+
+    monkeypatch.setattr(module, "_reader_cache", [])
+    monkeypatch.setattr(ocr_engine, "default_ocr_engine", lambda: _Engine())
+
+    assert module.default_reader()(_frame()) == "AirPods Pro"

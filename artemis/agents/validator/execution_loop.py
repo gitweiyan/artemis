@@ -347,12 +347,12 @@ def _input_readback(
         data, age = None, None
     else:
         data, age = frame
-    from artemis.actions.shadow import ocr_reader
+    from artemis.actions.readback import default_reader
 
     verdict = readback_verdict(
         action_item,
         base64.b64decode(data) if data else None,
-        ocr=ocr_reader(),
+        ocr=default_reader(),
         frame_age_s=age,
     )
     payload = verdict.as_dict()
