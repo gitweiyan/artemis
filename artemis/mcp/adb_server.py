@@ -378,13 +378,9 @@ async def focus_and_input_text(
 
     focus_result = await _ensure_focus_at_coords(controller, coordinates[0], coordinates[1])
     focus_error = getattr(focus_result, "error", None) if focus_result is not None else None
-    # Same rule as the in-process actuator: an append may continue past a dispatched tap whose
-    # only failure was "no visible change"; clearing may not (TOP1, 2026-12-02).
-    soft_no_effect = (
-        not clear_before_input
-        and focus_error is not None
-        and getattr(focus_result, "incident", None) == "no_effect"
-    )
+    # Same rule as the in-process actuator (decision 2026-12-02): both modes continue past a
+    # dispatched tap whose only failure was "no visible change".
+    soft_no_effect = focus_error is not None and getattr(focus_result, "incident", None) == "no_effect"
     if focus_error and not soft_no_effect:
         return f"Error focusing element: {focus_error}"
 

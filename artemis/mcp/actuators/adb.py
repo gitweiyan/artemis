@@ -274,12 +274,13 @@ class AdbActuator:
             x, y = self._to_px(nx, ny)
             focus_result = await ensure_focus_at_coords(self.controller, x, y)
             focus_incident = getattr(focus_result, "incident", None) if focus_result else None
-            # Append-only recovery: the tap was dispatched, so "the screen did not change" is
-            # not a reason to abandon text we were about to add. Replacement is excluded —
-            # clearing needs a field we can point at.
+            # Recovery for both modes (decision 2026-12-02): a dispatched tap whose only
+            # failure was "no visible change" does not tell us the field is unfocused — an
+            # already-focused field looks exactly like that. Replacement is the case that
+            # actually occurs (5 of 6 recorded focus failures), and its blast radius is bounded
+            # by keeping every other incident blocking and the foreground re-check below.
             soft_no_effect = (
-                not clear_exist
-                and focus_incident == SOFT_FOCUS_INCIDENT
+                focus_incident == SOFT_FOCUS_INCIDENT
                 and getattr(focus_result, "error", None) is not None
             )
             if focus_result is not None and getattr(focus_result, "error", None):
@@ -293,8 +294,8 @@ class AdbActuator:
                         normalized_coordinates=coords,
                     )
                 logger.info(
-                    "Focus tap on an append-only input reported no_effect; continuing with the"
-                    " click evidence kept (TOP1, 2026-12-02)."
+                    "Focus tap reported no_effect; continuing with the click evidence kept"
+                    f" (clear_exist={clear_exist}, TOP1, 2026-12-02)."
                 )
                 await asyncio.sleep(_FOCUS_SETTLE_S)
             after_focus = foreground_app(self.ctx)

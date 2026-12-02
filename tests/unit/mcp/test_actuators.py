@@ -609,18 +609,25 @@ async def test_append_survives_a_focus_tap_that_shows_no_effect(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_replace_still_blocks_on_a_focus_tap_with_no_effect(monkeypatch):
-    """Clearing needs a focused field; without verification the clear could hit anything."""
+async def test_replace_also_continues_past_a_no_effect_focus_tap(monkeypatch):
+    """Decision 2026-12-02: replacement recovers too — the tap was dispatched either way.
 
-    controller = _FocusController("no_effect")
+    Oddly this is the case that actually happens: five of the six focus-tap failures on record
+    ran with `clear_before_input=True`. The blast radius is larger (the clear runs on whatever
+    is focused), which is why every other incident still blocks and the evidence is kept.
+    """
+
+    controller = _FocusController("no_effect", {"crop_change": 0.0})
     actuator = _actuator_with(controller, monkeypatch)
 
     res = await actuator.input_text("AirPods", (500, 500), clear_exist=True)
 
-    assert res.ok is False
-    assert res.incident == "no_effect"
-    assert "type_text" not in [c[0] for c in controller.calls]
-    assert "erase_text" not in [c[0] for c in controller.calls]
+    assert res.ok is True
+    kinds = [c[0] for c in controller.calls]
+    assert "erase_text" in kinds, "replacement clears before typing"
+    assert kinds.count("type_text") == 1
+    assert res.metrics["focus_tap_incident"] == "no_effect"
+    assert res.incident is None
 
 
 @pytest.mark.asyncio
@@ -675,3 +682,49 @@ async def test_focus_and_clear_text_never_soft_allows_a_no_effect(monkeypatch):
     assert res.ok is False
     assert res.incident == "no_effect"
     assert "erase_text" not in [c[0] for c in controller.calls]
+
+
+@pytest.mark.asyncio
+async def test_a_recovered_replace_still_records_what_the_focus_tap_did(monkeypatch):
+    """The clear ran on a guess; the trace must be able to say so afterwards."""
+
+    controller = _FocusController("no_effect", {"crop_change": 0.0, "frame_age_s": 0.4})
+    actuator = _actuator_with(controller, monkeypatch)
+
+    res = await actuator.input_text("AirPods", (500, 500), clear_exist=True)
+
+    assert res.ok is True
+    assert res.metrics == {
+        "focus_crop_change": 0.0,
+        "focus_frame_age_s": 0.4,
+        "focus_tap_incident": "no_effect",
+    }
+
+
+@pytest.mark.asyncio
+async def test_a_recovered_replace_does_not_swallow_the_foreground_guard(monkeypatch):
+    """A no_effect tap that moved the keyboard elsewhere is still refused."""
+
+    from types import SimpleNamespace
+
+    import artemis.mcp.actuators.adb as adb_module
+
+    controller = _FocusController("no_effect")
+    actuator = _actuator_with(controller, monkeypatch)
+    apps = iter(
+        [
+            SimpleNamespace(
+                describe=lambda: "Safari", same_app=lambda _o: False, contains=lambda *_: None
+            ),
+            SimpleNamespace(
+                describe=lambda: "Terminal", same_app=lambda _o: False, contains=lambda *_: None
+            ),
+        ]
+    )
+    monkeypatch.setattr(adb_module, "foreground_app", lambda _ctx: next(apps, None))
+
+    res = await actuator.input_text("AirPods", (500, 500), clear_exist=True)
+
+    assert res.ok is False
+    assert res.incident == "unexpected_focus_change"
+    assert "type_text" not in [c[0] for c in controller.calls]
