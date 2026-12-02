@@ -322,14 +322,22 @@ def _shadow_frame(state: Any, since: float | None = None) -> str | None:
 TEXT_INPUT_ACTIONS = frozenset({"focus_and_input_text", "input_text"})
 
 
-def _input_readback(
-    state: Any, action_item: dict, action_name: str, started_at: float
-) -> dict[str, Any] | None:
-    """Read the field back from the frame the observation already captured (R1: record only).
+#: The slot frame must belong to this action: not older than its start, and not written so long
+#: after it that the next step has already run. Measured 2026-12-02: age 11.7 s, and the frame
+#: already showed the search-results page (OCR read "AIFOISHTO Z" off its small header text).
+READBACK_SLOT_MAX_AGE_S = 8.0
 
-    No extra capture, no extra grounding: ``state.latest_screenshot`` is the post frame the
-    executor wrote. The verdict is evidence on the action record; it never touches ``success``,
-    retries or escalation — that is what makes R1 safe to leave on.
+
+async def _input_readback(
+    node: Any, state: Any, action_item: dict, action_name: str, started_at: float
+) -> dict[str, Any] | None:
+    """Read the field back, from this action's own post frame (R1: record only).
+
+    The frame comes from ``state.latest_screenshot`` only when it is fresh; otherwise one live
+    capture is taken through the observation authority, because a frame from the next step is
+    the next screen (measured: the results page, whose header renders the query small and blurry
+    — OCR read "AIFOISHTO Z"). No extra grounding either way. The verdict is evidence on the
+    action record; it never touches ``success``, retries or escalation.
     """
 
     try:
@@ -343,10 +351,15 @@ def _input_readback(
     if str(action_name) not in TEXT_INPUT_ACTIONS:
         return None
     frame = _post_frame(state, started_at)
-    if frame is None:
-        data, age = None, None
-    else:
+    data: str | None = None
+    age: float | None = None
+    source = "slot"
+    if frame is not None and -SHADOW_FRAME_SLACK_S <= frame[1] <= READBACK_SLOT_MAX_AGE_S:
         data, age = frame
+    else:
+        data = await _capture_live_screenshot(_observation_port(node), "readback frame")
+        age = 0.0
+        source = "capture"
     from artemis.actions.readback import default_reader
 
     verdict = readback_verdict(
@@ -356,6 +369,7 @@ def _input_readback(
         frame_age_s=age,
     )
     payload = verdict.as_dict()
+    payload["frame_source"] = source
     if payload["state"] == "unknown":
         logger.info(f"Input readback: unknown ({verdict.reason})")
     else:
@@ -558,7 +572,7 @@ async def _process_action(
     if outcome.shadow_after_b64 is None:
         outcome.shadow_after_b64 = _shadow_frame(state, since=started_at)
 
-    outcome.readback = _input_readback(state, action_item, action_name, started_at)
+    outcome.readback = await _input_readback(node, state, action_item, action_name, started_at)
 
     if not outcome.success:
         degradations.record(

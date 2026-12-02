@@ -627,6 +627,7 @@ def test_an_input_action_records_its_readback(tmp_path, monkeypatch):
 
     shot = tmp_path / "after.png"
     shot.write_bytes(b"\x89PNG\r\n\x1a\n")  # not decodable: the verdict must be unknown, not crash
+    # a frame written just now is this action's own, so it is used as-is
     monkeypatch.setenv("ARTEMIS_SHADOW_ASSERTIONS", "0")
     monkeypatch.setenv("ARTEMIS_INPUT_READBACK", "1")
 
@@ -657,6 +658,7 @@ def test_an_input_action_records_its_readback(tmp_path, monkeypatch):
     assert outcome.readback is not None
     assert outcome.readback["state"] == "unknown", "an undecodable frame cannot be a verdict"
     assert outcome.readback["mode"] == "replace"
+    assert outcome.readback["frame_source"] == "slot"
 
 
 def test_a_non_input_action_records_no_readback(monkeypatch):
@@ -716,3 +718,99 @@ def test_the_readback_can_be_switched_off(monkeypatch):
         )
 
     assert outcome.readback is None
+
+
+def test_a_fresh_post_frame_is_used_without_capturing_again(tmp_path, monkeypatch):
+    from unittest.mock import patch
+
+    from artemis.agents.validator.categories import ValidationErrorCategory
+    from artemis.agents.validator.execution_loop import _process_action
+
+    shot = tmp_path / "after.png"
+    shot.write_bytes(b"\x89PNG\r\n\x1a\n")
+    monkeypatch.setenv("ARTEMIS_SHADOW_ASSERTIONS", "0")
+    monkeypatch.setenv("ARTEMIS_INPUT_READBACK", "1")
+
+    async def _gate(*_args, **_kwargs):
+        return True, ValidationErrorCategory.PIXEL_BYPASSED, ""
+
+    async def _boom(*_args, **_kwargs):
+        raise AssertionError("a fresh frame must not trigger another capture")
+
+    item = {
+        "action": "focus_and_input_text",
+        "normalized_coordinates": [500, 120],
+        "target_box": [100, 200, 600, 260],
+        "text": "AirPods Pro",
+    }
+    with (
+        patch("artemis.agents.validator.execution_loop._run_precondition_gate", _gate),
+        patch("artemis.agents.validator.execution_loop._capture_live_screenshot", _boom),
+    ):
+        outcome = asyncio.run(
+            _process_action(
+                _readback_node(),
+                SimpleNamespace(latest_screenshot=str(shot), current_step_id=None),
+                SimpleNamespace(resolve_target=lambda *_a: None),
+                item,
+                "focus_and_input_text",
+                "pre",
+                burst=False,
+            )
+        )
+
+    assert outcome.readback is not None
+    assert outcome.readback["frame_source"] == "slot"
+
+
+def test_a_stale_post_frame_is_replaced_by_a_live_capture(tmp_path, monkeypatch):
+    """The slot is written by the *next* observation; on the rig that is 11.7 s and a new screen."""
+
+    import os
+    import time as _time
+    from unittest.mock import patch
+
+    from artemis.agents.validator.categories import ValidationErrorCategory
+    from artemis.agents.validator.execution_loop import _process_action
+
+    shot = tmp_path / "after.png"
+    shot.write_bytes(b"\x89PNG\r\n\x1a\n")
+    old = _time.time() - 12.0
+    os.utime(shot, (old, old))
+    monkeypatch.setenv("ARTEMIS_SHADOW_ASSERTIONS", "0")
+    monkeypatch.setenv("ARTEMIS_INPUT_READBACK", "1")
+
+    async def _gate(*_args, **_kwargs):
+        return True, ValidationErrorCategory.PIXEL_BYPASSED, ""
+
+    captures: list[str] = []
+
+    async def _capture(_port, what):
+        captures.append(what)
+        return None
+
+    item = {
+        "action": "focus_and_input_text",
+        "normalized_coordinates": [500, 120],
+        "target_box": [100, 200, 600, 260],
+        "text": "AirPods Pro",
+    }
+    with (
+        patch("artemis.agents.validator.execution_loop._run_precondition_gate", _gate),
+        patch("artemis.agents.validator.execution_loop._capture_live_screenshot", _capture),
+    ):
+        outcome = asyncio.run(
+            _process_action(
+                _readback_node(),
+                SimpleNamespace(latest_screenshot=str(shot), current_step_id=None),
+                SimpleNamespace(resolve_target=lambda *_a: None),
+                item,
+                "focus_and_input_text",
+                "pre",
+                burst=False,
+            )
+        )
+
+    assert captures == ["readback frame"], "a 12 s old frame is the next step's screen"
+    assert outcome.readback is not None
+    assert outcome.readback["frame_source"] == "capture"

@@ -88,7 +88,7 @@ def test_the_full_payload_is_compared_not_its_first_40_characters():
     payload = "a" * 40 + "b" * 20
     item = _replace(text=payload)
 
-    assert readback(item, _frame(), ocr=lambda _c: "a" * 40).state == STATE_NOT_VERIFIED
+    assert readback(item, _frame(), ocr=lambda _c: "a" * 39 + "x").state == STATE_NOT_VERIFIED
     assert readback(item, _frame(), ocr=lambda _c: payload).state == STATE_VERIFIED
 
 
@@ -96,7 +96,8 @@ def test_a_multiline_payload_is_compared_as_a_whole():
     item = _replace(text="AirPods Pro\n红色")
 
     assert readback(item, _frame(), ocr=lambda _c: "AirPods Pro 红色").state == STATE_VERIFIED
-    assert readback(item, _frame(), ocr=lambda _c: "AirPods Pro").state == STATE_NOT_VERIFIED
+    assert readback(item, _frame(), ocr=lambda _c: "AirPods Pro 蓝色").state == STATE_NOT_VERIFIED
+    assert readback(item, _frame(), ocr=lambda _c: "AirPods Pro").state == STATE_UNKNOWN
 
 
 @pytest.mark.parametrize(
@@ -200,7 +201,7 @@ def test_the_field_line_wins_over_the_row_below_it(monkeypatch):
     monkeypatch.setattr(module, "_reader_cache", [])
     monkeypatch.setattr(ocr_engine, "default_ocr_engine", lambda: _Engine())
 
-    assert module.default_reader()(_frame()) == "AirPodsPro"
+    assert module.default_reader()(_frame()) == ("AirPodsPro", False)
 
 
 def test_a_single_line_crop_is_returned_whole(monkeypatch):
@@ -217,4 +218,40 @@ def test_a_single_line_crop_is_returned_whole(monkeypatch):
     monkeypatch.setattr(module, "_reader_cache", [])
     monkeypatch.setattr(ocr_engine, "default_ocr_engine", lambda: _Engine())
 
-    assert module.default_reader()(_frame()) == "AirPods Pro"
+    assert module.default_reader()(_frame()) == ("AirPods Pro", False)
+
+
+def test_a_box_that_cuts_the_text_is_unknown_not_a_mismatch():
+    """Measured 2026-12-02: the grounding box stopped after "AirPodsPro" while the field held
+    "AirPods Pro 2" — the honest answer is "this crop cannot answer", not "content wrong"."""
+
+    result = readback(_replace(), _frame(), ocr=lambda _c: ("AirPodsPro", True))
+
+    assert result.state == STATE_UNKNOWN
+    assert result.reason == "box clips the field text"
+    assert result.after_text == "AirPodsPro"
+
+
+def test_a_reader_that_reports_no_clipping_is_judged_normally():
+    result = readback(_replace(), _frame(), ocr=lambda _c: ("AirPods Pro", False))
+
+    assert result.state == STATE_VERIFIED
+
+
+def test_text_still_being_composed_is_unknown_not_a_mismatch():
+    """An input method types Latin and commits later.
+
+    Measured 2026-12-02: payload "lanyaerji" (蓝牙耳机) read back as "Lanyaer" a moment before the
+    field showed 蓝牙耳机 — the input was fine, the read was early.
+    """
+
+    result = readback(_replace(text="lanyaerji"), _frame(), ocr=lambda _c: "Lanyaer")
+
+    assert result.state == STATE_UNKNOWN
+    assert result.reason == "input still being composed"
+
+
+def test_a_wrong_word_that_is_not_a_prefix_is_still_not_verified():
+    result = readback(_replace(text="lanyaerji"), _frame(), ocr=lambda _c: "Lanyaerx")
+
+    assert result.state == STATE_NOT_VERIFIED

@@ -66,6 +66,10 @@ MODE_APPEND = "append"
 
 #: A frame this much older than the action is not evidence (the capture card lags 0.2-2 s).
 FRAME_SLACK_S = 1.0
+#: A line of text that ends this close to the crop's edge was cut by the box, not finished by
+#: the field: the readback cannot compare a fragment (measured 2026-12-02: a box that stopped
+#: after "AirPodsPro" read back as "AirPodsPro" while the field held "AirPods Pro 2").
+EDGE_CLIP_RATIO = 0.03
 #: Below this, a crop cannot hold readable text; OCR on it would be a guess.
 MIN_CROP_PX = 8
 #: Trim this share off each side of the box before OCR. A field's own affordances sit on its
@@ -141,10 +145,10 @@ class Readback:
         }
 
 
-_reader_cache: list[Callable[[bytes], str] | None] = []
+_reader_cache: list[Callable[[bytes], str | tuple[str, bool]] | None] = []
 
 
-def default_reader() -> Callable[[bytes], str] | None:
+def default_reader() -> Callable[[bytes], str | tuple[str, bool]] | None:
     """OCR for a *field crop*: the topmost text line, not everything in the box.
 
     A grounding box drawn on a search bar routinely covers the row beneath it too — the JD search
@@ -155,18 +159,18 @@ def default_reader() -> Callable[[bytes], str] | None:
 
     if _reader_cache:
         return _reader_cache[0]
-    reader: Callable[[bytes], str] | None = None
+    reader: Callable[[bytes], str | tuple[str, bool]] | None = None
     try:
         from artemis.perception.ocr_engine import default_ocr_engine
 
         engine = default_ocr_engine()
         if engine is not None:
 
-            def reader(image: bytes) -> str:
+            def reader(image: bytes) -> tuple[str, bool]:
                 size = Image.open(io.BytesIO(image)).size
                 boxes = engine.recognize(image, width=size[0], height=size[1])
                 if not boxes:
-                    return ""
+                    return "", False
                 centres = []
                 heights = []
                 for found in boxes:
@@ -180,7 +184,16 @@ def default_reader() -> Callable[[bytes], str] | None:
                     (found for found, centre in zip(boxes, centres) if centre <= top + typical / 2),
                     key=lambda found: getattr(found, "box", (0, 0, 0, 0))[0],
                 )
-                return " ".join(getattr(found, "text", "") for found in line)
+                text = " ".join(getattr(found, "text", "") for found in line)
+                edges = [
+                    getattr(found, "box", (0.0, 0.0, 1.0, 1.0))
+                    for found in line
+                ]
+                clipped = any(
+                    box[2] >= 1.0 - EDGE_CLIP_RATIO or box[0] <= EDGE_CLIP_RATIO
+                    for box in edges
+                )
+                return text, clipped
 
     except Exception:  # noqa: BLE001 - a missing engine must not fail the run
         reader = None
@@ -229,7 +242,7 @@ def readback(
     action_item: dict[str, Any],
     frame: bytes | None,
     *,
-    ocr: Callable[[bytes], str] | None,
+    ocr: Callable[[bytes], str | tuple[str, bool]] | None,
     frame_age_s: float | None = None,
 ) -> Readback:
     """The verdict for one input action, from the frame the observation already captured."""
@@ -250,7 +263,7 @@ def readback(
     if crop is None:
         return Readback(STATE_UNKNOWN, reason="box too small or frame undecodable", box=box, box_source="grounding_box", **base)
     try:
-        after_text = ocr(crop)
+        reading = ocr(crop)
     except Exception as error:  # noqa: BLE001 - a failing OCR engine is "cannot tell"
         return Readback(
             STATE_UNKNOWN,
@@ -259,9 +272,19 @@ def readback(
             box_source="grounding_box",
             **base,
         )
+    after_text, clipped = reading if isinstance(reading, tuple) else (reading, False)
     evidence = {"box": box, "box_source": "grounding_box", "after_text": after_text, **base}
+    if clipped:
+        return Readback(STATE_UNKNOWN, reason="box clips the field text", **evidence)
     wanted = normalize(payload)
     seen = normalize(after_text)
+    # An input method types Latin and commits Han characters later, so the field legitimately
+    # holds a fragment of the payload while the text is still being composed (measured
+    # 2026-12-02: payload "lanyaerji" read back as "Lanyaer" a moment before it committed to
+    # 蓝牙耳机). A strict prefix is "not finished yet", never "wrong content".
+    tail = seen if len(seen) <= len(wanted) else seen[-len(wanted):]
+    if tail != wanted and wanted.startswith(tail):
+        return Readback(STATE_UNKNOWN, reason="input still being composed", **evidence)
     if mode == MODE_REPLACE:
         state = STATE_VERIFIED if seen == wanted else STATE_NOT_VERIFIED
         reason = "field equals the payload" if state == STATE_VERIFIED else "field differs from the payload"
