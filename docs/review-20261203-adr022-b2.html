@@ -27,6 +27,10 @@ footer{margin-top:20px;color:var(--muted);font-size:12.5px}
 <h1>ADR-022 修订 B′ · 评审稿</h1>
 <div class="sub">2026-12-03 · 待评审，未改 ADR、未改代码 · 参照：<code>docs/adr/ADR-022-readback-escalation.md</code>、<code>docs/plan-20261203-vlm-escalation.html</code></div>
 
+<div class="warn" style="margin-bottom:14px"><b>本稿已被 ADR-022 rev 2 取代。</b>
+复核发现更优解：<code>core/actions.py</code> 里 <code>ADAPTER_ACKNOWLEDGED → OBSERVED_EFFECT → VERIFIED_SUCCESS / VERIFIED_FAILURE</code>
+这套状态从未被写入过——契约早为回读预留了位置。新方案让回读直接推进状态机，R2 由既有失败路径（incident + burst 中止）自然获得，
+B′ 的"投影 + 填空座位"缩到只服务 <code>unknown</code>。见 <code>docs/adr/ADR-022-readback-escalation.md</code> §4。</div>
 <section>
 <h2>0 · 一句话</h2>
 <div class="ok">回读结论<b>先当证据喂给已有的 Planner / Checker</b>（零额外调用），只有"没有人会在中途审它"时才调用 VLM 升级。Pro + <code>checkpoints</code> 配置下升级调用降为 <b>0</b>，Pro + <code>final</code>/<code>off</code> 与 Flash 才用得到。</div>

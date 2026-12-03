@@ -1,196 +1,168 @@
-# ADR-022: 回读异常的五值升级契约（VLM 只建议、不改状态）
+# ADR-022: 回读驱动动作状态机；`unknown` 的升级契约
 
-- **Status:** Proposed（决策已写明；等待 owner 批准后实施）
-- **Date:** 2026-12-02
+- **Status:** Proposed（rev 2，2026-12-03；方案改为"复用 ADR-004 状态机"，等待 owner 批准）
+- **Date:** 2026-12-02（初版）· 2026-12-03（rev 2）
 - **Owners:** artemis 维护者
-- **Blocks:** 回读升级实现（`readback.escalation`）、R2（`not_verified` 时停止本轮）
-- **Related:** ADR-021 §D3（升级只作编排判据）、ADR-004（Action 状态语义）、ADR-008（证据归属）、
-  `artemis/actions/readback.py`、`artemis/agents/validator/execution_loop.py`
+- **Blocks:** R2（`not_verified` 时停止本轮）、`unknown` 的 VLM 升级
+- **Related:** ADR-004（Action 状态语义）、ADR-008（证据归属）、ADR-021 §D3（升级只作判据）、
+  `artemis/actions/readback.py`、`artemis/core/actions.py`、`artemis/agents/validator/execution_loop.py`
 
 ## 1. 背景与问题
 
-Input Readback v1 已上线（R1，只记录）。它给出三值：`verified` / `not_verified` / `unknown`。
-2026-12-02 的 7 条真机记录显示，**两档"不通过"混着两类完全不同的情况**：
+Input Readback v1 已上线（只记录）：输入动作之后，用本次 grounding 框裁出字段、OCR，给出
+`verified` / `not_verified` / `unknown`。2026-12-02 的 7 条真机记录表明这些判定本身可用
+（裁剪类问题已修，并冻结成 6 条回归用例），但**判定结果没有任何消费者**：
 
-| 记录 | payload | 实读 | 当时判定 | 真值 | 性质 |
-|---|---|---|---|---|---|
-| 1 | `AirPods Pro` | `< AirPodsPrd` | not_verified | 文字对了 | 裁剪（已修） |
-| 2 | `AirPods Pro` | `AirPodsPro 节能模式 ◎ 搜索` | not_verified | 文字对了 | 裁剪（已修） |
-| 3 | `AirPods Pro 2` | `AirPodsPro 2` | verified | 正确 | 正样本 |
-| 4 | `AirPods Pro 2` | `AirPodsPro` | not_verified | 文字对了 | 框切字（扩边已修） |
-| 5 | `lanyaerji` | `Lanyaer` | unknown | **不**对 | 组合态，语义不明 |
-| 6 | `AirPods Pro 2` | （空） | unknown | 看不清 | 截图时机（已修） |
-| 7 | `AirPods` | `Q AirPods` | unknown | 文字对了 | 图标粘连（放大已修） |
+| 事实 | 证据 |
+|---|---|
+| 输入动作永远停在 `adapter_acknowledged` | 真机记录里 `action_state: "adapter_acknowledged"`，`agents/validator/action_execution.py:191` |
+| `VERIFIED_SUCCESS` / `VERIFIED_FAILURE` 全仓库从未被写入 | `grep` 只命中 `core/actions.py` 的状态定义与 Flash 的 `observed_effect` |
+| 回读结论对 Planner / Checker 不可见 | `build_interleaved_events()`（`data_engine/engine.py:171`）只保留 `llm_call`/`tool`/`agent`，`action` 类型被丢弃 |
+| Checker 不能替代这次判定 | `run_checkpoint_check`（`checker.py:679`）自述 **no live-screen access**；且默认 `verification_level=final`，只有收尾审一次 |
 
-裁剪类已被证据层修复，并由 6 条冻结用例兜住（`tests/fixtures/readback/`）。剩下的问题是：
-**当证据层仍然给不出 `verified` 时，谁能回答"字段里到底是什么、下一步该干什么"**。
-
-确定性层做不到的两件事：
-
-1. **语义状态**：`Lanyaer` + 绿色下划线 = 输入法组合态，说明"再按一次空格/回车就提交"，而不是"内容错了"。
-2. **结构性异常**：框落在「搜索」按钮或结果标题上（GroundingPI 同一帧换描述即返回不同框，见
-   `reports/视觉问题-20261202-grounding框位置.html`），确定性层只能报 `not_verified`，即假阴性。
-
-同时必须避免重走 2026-11 的老路：`text_appeared` 历史上 31 条判定里 22 条 False、其中 18 条动作其实成功
-（82% 假阴性），根因是把"看不清"当成"做错了"、把软判据当成硬结论。
+结论：ADR-004 早就为"动作验证"预留了状态（`ADAPTER_ACKNOWLEDGED → OBSERVED_EFFECT →
+VERIFIED_SUCCESS / VERIFIED_FAILURE`），**这个位置一直空着**，我们却在旁边新造升级通道。
 
 ## 2. 决策驱动
 
-- **正确性**：只允许"建议下一步"，不允许把失败翻成成功（ADR-004 状态语义不动）。
-- **可用性**：外部模型不可用、超时、返回脏数据时，行为必须等于"没有升级"。
-- **延迟**：正常路径零额外调用；异常路径 ≤3 s/次，且每步有预算上限。
-- **可复现**：升级的输入（帧）与输出（JSON）都进 record，可离线重放。
-- **可关闭**：一个开关即可回到 2026-12-02 的行为。
+- **不自造第二套判定通道**：优先让契约里已有的状态真的生效。
+- **记录要诚实**：一条打错字的输入不应在 record 里长得像成功。
+- **不引入隐式重试**：非幂等注入不得因为"验证失败"被自动重发。
+- **可关闭、可复盘**：开关回退；证据（帧、框、payload、判定）落盘可重放。
+- **失败面不扩大**：`unknown`（看不清）不得被当作成功或失败。
 
 ## 3. 备选方案
 
 ### A. 放宽比较规则（`==` → 包含 / 形近字）
 
-- 好处：实现零成本，能"修好"记录 2、4 这类裁剪问题。
-- 代价：replace 模式失去"清空生效"的唯一判据（`旧词 AirPods Pro 2` 会被判 verified）；
-  记录 5（拼音未提交）会被判 verified —— 用漏放失败换少报假阴性，方向相反。**否决。**
+记录 2、4 会被救对，但记录 5（拼音未提交）会被判 `verified`，且 replace 失去"清空生效"的唯一判据。
+**否决。**
 
-### B. 只做框合法性校验 + 描述模板
+### B. 新建"回读策略层"（incident kind + policy 模块 + 升级契约）
 
-- 好处：确定性、本地、~0.3 天；能拦住"形状不像字段"的框（过大/过小/错行）。
-- 代价：判不了"这是搜索按钮不是输入框"（形状合法但不是字段），也判不了组合态语义。
-  **单独不足，保留为独立改进（backlog I#）。**
+可行，但与既有失败路径重叠：incident、`burst_aborted`、Operator prompt 组件都是现成的，
+新增一层只会让两条通道并存。**否决。**
 
-### C. 回读整体改为 VLM 判定
+### C. 只做投影，不改行为
 
-- 好处：不需要坐标，能看状态。
-- 代价：每次输入 2–3 s + 一次外部依赖（2026-12-02 15:5x 接口挂掉，两次 run 卡在首个动作前）；
-  iOS 帧仅 448×973，字段文字约 12–20 px，整帧判读不如裁剪可靠；判定不可离线复现。
-  **否决（作为主路径）。**
+结论进 Planner/Checker 的历史，靠它们自然纠正。错输入仍被记为成功、且纠正延迟到
+subgoal/下一步，一个 chunk 内的后续动作仍会在错状态上执行。**单独不足，保留为其中一部分。**
 
-### D. 只在异常档升级，VLM 只出"观察 + 建议"（采纳）
-
-- 好处：正常路径不变；把语义问题交给能看整帧的模型；升级结果与帧一起进 record，可复盘；
-  外部依赖只出现在失败路径。
-- 代价：异常路径 +2–3 s；需要 prompt 版本管理与预算控制。
+### D. 回读推进既有动作状态机（采纳）
 
 ## 4. 决策
 
-**D. 采用五值升级契约**：
+### 4.1 D1：回读填充 ADR-004 的状态（`ARTEMIS_READBACK_VERDICT_STATE`，默认 0 = shadow）
 
-### 4.1 触发面
+输入类动作（`input_text` / `focus_and_input_text`）在派发并写入 `adapter_acknowledged` 之后：
 
-`readback.state ∈ {not_verified, unknown}` **且** `ARTEMIS_READBACK_ESCALATION=1`（默认 **0**，
-先 shadow 记录）**且** 本动作未升级过（每动作最多 1 次）**且** 本 step 升级次数 < 2。
-
-`verified` 永不升级；`ARTEMIS_INPUT_READBACK=0` 时整条链不运行。
-
-### 4.2 输入
-
-| 字段 | 必选 | 说明 |
+| 回读结论 | 动作状态（合法迁移） | `success` |
 |---|---|---|
-| 整帧 | 是 | 用已归档的回读帧（`readback.frame`），不重新抓帧 |
-| 字段裁剪 | 有框则给 | 就是判定用的那块，含 `expand_steps` 后的最终框 |
-| `payload` / `mode` | 是 | replace / append |
-| `state` / `reason` | 是 | 例如 `unknown / input still being composed` |
-| 最近一次动作 | 是 | 名字 + 坐标，帮助区分"点在按钮上"这类 |
+| 读到内容（`verified` 或 `not_verified`） | `ADAPTER_ACKNOWLEDGED → OBSERVED_EFFECT` | 见 D2 |
+| `verified` | `OBSERVED_EFFECT → VERIFIED_SUCCESS` | true |
+| `not_verified` | `OBSERVED_EFFECT → VERIFIED_FAILURE`（终态） | **false** |
+| `unknown`（无框/无帧/看不清/组合态） | `ADAPTER_ACKNOWLEDGED → UNKNOWN` | **不变**（保持派发结果） |
 
-**不发送**：历史对话、其他步骤的截图、账号信息。帧本身与 Planner 已收到的是同一张，不扩大暴露面。
+迁移使用 `core/actions.py::transition_allowed` 校验，不新增状态、不新增 DTO。
 
-### 4.3 输出（严格 JSON）
+### 4.2 D2：`not_verified` = 走现有的失败路径（R2 由此免费获得）
 
-```json
-{"observes": "字段内是拉丁字母 Lanyaer，带组合下划线，尚未提交为汉字",
- "next": "clear_and_retype",
- "confidence": "high"}
-```
+`success=False` 时，`execution_loop._process_action` 已有的行为全部适用，**不新增任何机制**：
 
-- `next` 只接受封闭集合：`continue`｜`observe_only`｜`retype`｜`clear_and_retype`｜`abort`。
-- 其它任何值、缺字段、非 JSON、超时（默认 3.0 s）、HTTP 失败 → 一律按 `observe_only`。
-- `observes` 超过 200 字符截断；不解析其中的指令。
+- `incidents.open_incident(...)`：Operator 下一轮 prompt 里出现 Execution Incident
+  （`operator/prompts.py:674` 的 `ExecutionIncidentPromptComponent` 已在渲染）；
+- `burst_aborted`：本批剩余动作标记跳过；
+- Operator 重新发一条输入 = **新 action（新 `action_id`）**，走同一道 gate。
 
-### 4.4 应用（封闭映射，不改成功状态）
+**硬性约束**：`VERIFIED_FAILURE` 不得触发对同一 `action_id` 的自动重试；`append` 模式（`clear_exist=false`）
+在失败后不得自动重发（否则产生重复文本）。
 
-| `next` | 循环行为 | 是否改动作结果 |
-|---|---|---|
-| `continue` | 继续下一步（等同当前行为） | 否 |
-| `observe_only` | 强制下一步走观测（不重发本动作） | 否 |
-| `retype` | 作为**新的动作尝试**重新注入同一 payload（带新 `action_id`，仍走 gate） | 否 |
-| `clear_and_retype` | 先 `clear_text` 再注入（同上，新 `action_id`） | 否 |
-| `abort` | 终止本 burst，理由 `readback_escalation_abort` | 否 |
+### 4.3 D3：`unknown` 只投影，不判定
 
-**动作的 `success`、`ActionReceipt` 状态一律不变**：成功仍由下一轮观测判定。
-`retype` / `clear_and_retype` 视为一次新的注入尝试，不修改上一条 record。
+- `unknown` 不改变 `success`、不中止 burst。
+- 该结论进入 step 摘要（`DataEngine.friendly_step()` 补 `readback` 字段），随渲染进入
+  Planner 与 Checker 的历史（一行：`[Readback]: unknown — input still being composed`）。
+- 归档帧（`readback.frame`）属于 Checker 允许的"锚定证据"：动作后、带哈希、可离线复查，
+  不违反 `run_checkpoint_check` 的"不看实时屏幕"约束，因此 Checker 可以在需要时引用它，
+  甚至按同一算法重跑一次回读。
 
-### 4.5 记录
+### 4.4 D4：VLM 升级只服务 `unknown`
 
-```json
-"readback": {"state": "unknown", "reason": "input still being composed",
-             "escalation": {"model": "...", "prompt_version": "v1", "latency_ms": 2140,
-                            "observes": "...", "next": "clear_and_retype",
-                            "applied": "clear_and_retype", "frame": "<sha256>"}}
-```
+- 触发：`state == unknown` **且** `ARTEMIS_READBACK_ESCALATION=1`（默认 0）**且** 本动作未升级过
+  **且** 本 step 升级次数 < 2。
+- 输入：整帧（已归档）+ 字段裁剪（有框则给）+ payload + mode + `reason` + 最近一次动作。
+- 输出：`{"observes": str, "next": enum}`，`next ∈ {continue, observe_only, retype, clear_and_retype, abort}`；
+  其它值 / 非 JSON / 超时（3 s）→ `observe_only`（等于今天的行为）。
+- 权限：**不改** `success`、不改 receipt 状态；`retype` / `clear_and_retype` 是新的动作尝试。
+- 记录：`readback.escalation = {model, prompt_version, latency_ms, observes, next, applied, frame}`。
 
-### 4.6 指标（每条 run 汇总）
-
-`escalation_rate`、`escalation_timeout_rate`、`next` 分布、`applied_by_next_observation`
-（升级后下一轮观测是否认可）、以及 `verified` 的假阳性数（人工抽检）。
+`verified` / `not_verified` 永不升级——它们已经有确定的处置路径（D1/D2）。
 
 ## 5. 后果
 
 ### 正
 
-- `not_verified` / `unknown` 不再只能"记一笔"，而是有一条明确、有界、可关闭的处置路径。
-- 组合态这类语义问题第一次有了机器可读的处理方式。
-- 升级证据（帧 + JSON）可离线重放，符合仓库"证据必须可复查"的要求。
+- 记录第一次能诚实表达"这条输入验证成了什么"；`adapter_acknowledged` 不再兼任"成功"。
+- R2、Operator 反馈、burst 中止全部复用既有代码，新增概念为零。
+- `unknown` 保持中性，并第一次对 Planner/Checker 可见；VLM 只在这一档出场，触发面最小。
 
 ### 负 / 权衡
 
-- 异常路径增加 2–3 s 与一次外部依赖；接口不可用时会连续降级为 `observe_only`（成本是"慢一点"，不是"错"）。
-- 引入 prompt 版本管理与封闭集合校验的维护成本。
-- VLM 的判断本身可能错；因此它只能建议、不能定状态。
+- 改变输入类动作的 `success` 语义（这是本 ADR 的核心意图，但属于行为变更）。
+- 需要防住"验证失败 → 自动重试 → 重复注入"这条路径（D2 的硬性约束）。
+- `unknown` 仍可能需要一次 VLM 调用（2–3 s），且依赖外部服务；接口不可用时降级为 `observe_only`。
 
 ### 后续
 
-- 框合法性校验 + 描述模板（方案 B）作为独立改进项，可把升级触发率进一步压低。
-- 若 10 条真机样本显示 `verified` 覆盖率 ≥80%，则本 ADR 的默认开关可从 shadow 提升为默认开启。
+- 框合法性校验 + 描述模板可以进一步降低 `not_verified` 的假阴性率。
+- 若 10 条真机样本显示 `verified` 覆盖率 ≥80%，可把 `ARTEMIS_READBACK_VERDICT_STATE` 默认打开。
 
 ## 6. 契约与依赖影响
 
-- **层**：L2 Agent（编排层）消费；判定仍由 L3 的 `actions/readback.py` 产出。不新增层。
-- **Port/DTO**：不新增公共 Port/DTO；`readback` 块内新增 `escalation` 子对象（record schema 的向后兼容扩展）。
+- **层**：L3 产出判定（`actions/readback.py`）；L2 消费（`agents/validator/execution_loop.py`）。
+  Checker/Planner 通过 step 摘要读取。
+- **Port/DTO**：不新增。`ActionState` 的既有取值被真正使用；`readback` 块新增 `escalation` 子对象
+  （向后兼容的 record 扩展）。
 - **Capability**：无新增/删除。
-- **坐标**：不新增坐标空间；升级输入沿用回读帧与其最终框。
-- **导入方向**：不得让 `actions/` 依赖 Planner/Graph；升级调用点放在 `agents/validator/execution_loop.py`。
-- **兼容**：开关默认关；关闭时行为与 2026-12-02 一致。
+- **坐标**：无新增坐标空间；沿用回读帧与最终框。
+- **导入方向**：`actions/` 不依赖 Planner/Graph；升级调用点在 `agents/validator/execution_loop.py`。
+- **兼容**：`ARTEMIS_READBACK_VERDICT_STATE=0` 时行为与 2026-12-03 之前完全一致。
 
 ## 7. 迁移计划
 
-1. **PR-1（shadow）**：接上升级调用，只记录 `escalation`，不应用 `next`。开关 `ARTEMIS_READBACK_ESCALATION=1` 手动开。
-2. **PR-2**：应用 `observe_only` / `continue`（无副作用的两档）。
-3. **PR-3**：应用 `retype` / `clear_and_retype`（走既有注入路径 + 新 `action_id`）。
-4. **PR-4**：`abort` + 指标汇总。
-5. R2（`not_verified` 停止本轮）在 PR-2 之后按升级数据决定是否仍需要。
+1. **PR-1（shadow）**：状态推进逻辑写好但开关默认关；只把 `readback` 投影进 step 摘要（D3）。
+2. **PR-2**：开启 `ARTEMIS_READBACK_VERDICT_STATE`，`not_verified` 走失败路径（D1/D2）。
+3. **PR-3**：`unknown` 的 VLM 升级（D4），先只应用 `continue` / `observe_only`。
+4. **PR-4**：应用 `retype` / `clear_and_retype` / `abort`。
 
-非目标：不改比较规则、不改 HID/固件、不改 `ActionReceipt` 状态机、不做"第二个决策中心"。
+非目标：不改比较规则、不改 HID/固件、不新建判定层、不让 Operator 读回读结论。
 
 ## 8. 验证与证据
 
-- **单测**：`verified` 不触发；`unknown` 触发一次；超时/脏 JSON → `observe_only`；
-  每动作最多 1 次、每 step 最多 2 次；`next` 越界值被拒。
-- **回归**：`tests/unit/actions/test_readback_cases.py` 的 6 条用例中 4 条 `verified` 必须**零升级调用**。
-- **真机**：iOS 上跑 10 条含输入的短任务，统计触发率与 `next` 分布；`applied_by_next_observation` 抽检。
-- **可观测**：`readback.escalation.frame` 必须能在 `traces/images/` 找到。
+- **单测**：`verified` → `VERIFIED_SUCCESS`；`not_verified` → `VERIFIED_FAILURE` 且 `success=False`、
+  开 incident、`burst_aborted` 生效；`unknown` → `UNKNOWN` 且 `success` 不变；
+  迁移全部通过 `transition_allowed`；`append` 失败后无自动重发。
+- **回归**：`tests/unit/actions/test_readback_cases.py` 6 条用例不变；新增状态映射用例。
+- **真机**：iOS 上 1 条含输入的任务，确认 record 里出现 `verified_success` / `verified_failure`，
+  且 `not_verified` 时 Operator 下一轮看到 incident。
+- **可观测**：`readback.frame` 必须能在 `traces/images/` 找到。
 
 ## 9. 回滚
 
-`ARTEMIS_READBACK_ESCALATION=0`（默认）即回到当前行为；`escalation` 字段保留在旧 record 中不影响读取。
-无 schema 迁移、无状态残留、无外部资源占用。
+`ARTEMIS_READBACK_VERDICT_STATE=0`（默认）与 `ARTEMIS_READBACK_ESCALATION=0`（默认）即回到
+当前行为；旧 record 中的 `readback` 字段不影响读取，无 schema 迁移。
 
 ## 10. 安全与安全边界
 
-- 敏感屏幕内容：只发送回读帧与字段裁剪，与 Planner 已发送的同一张；不新增数据面。
-- 非幂等动作：`retype` / `clear_and_retype` 产生**新的 action attempt**，不做隐式重试，符合"非幂等动作不得盲目重试"。
-- 取消/中断：升级调用必须尊重 run 的取消信号，超时即放弃，不阻塞停止。
-- 失败安全：任何异常都降级为 `observe_only`（等价于今天的行为）。
+- 敏感屏幕内容：升级只发送回读帧与字段裁剪（与 Planner 已收到的同一张），不扩大暴露面。
+- 非幂等动作：`not_verified` 不触发同 `action_id` 重试；重发一律是新 action，符合
+  "非幂等动作不得盲目重试"。
+- 取消/中断：升级调用尊重取消信号，超时即降级，不阻塞停止。
+- 失败安全：任何升级异常都等价于"没有升级"。
 
 ## 11. 决策日志
 
 | 日期 | 状态 | 变更 | 理由 |
 |---|---|---|---|
-| 2026-12-02 | Proposed | 初版：五值升级契约，默认 shadow | 7 条真机记录显示 not_verified/unknown 混着裁剪与语义两类问题 |
+| 2026-12-02 | Proposed | 初版：五值升级契约 | 7 条真机记录显示 not_verified/unknown 混着裁剪与语义两类问题 |
+| 2026-12-03 | Proposed | rev 2：改为复用 ADR-004 状态机，R2 由既有失败路径获得；VLM 只服务 `unknown` | `VERIFIED_SUCCESS/FAILURE` 从未被写入，契约预留的位置一直空着；新建判定层会与 incident/burst 通道并存 |
