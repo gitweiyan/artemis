@@ -12,12 +12,13 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""The soak script's safe parts: the plan, the pacing and the refusal to run unarmed."""
+"""The soak script's safe parts: the plan, the pacing arithmetic, the refusal to run unarmed."""
 
 from __future__ import annotations
 
 import importlib.util
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -31,16 +32,6 @@ def _load():
     return module
 
 
-def test_the_screen_argument_is_a_size():
-    module = _load()
-
-    assert module._parse_screen("1080x2400") == (1080, 2400)
-    with pytest.raises(Exception):
-        module._parse_screen("1080")
-    with pytest.raises(Exception):
-        module._parse_screen("0x2400")
-
-
 def test_percentiles_stay_inside_the_sample():
     module = _load()
     values = [1.0, 2.0, 3.0, 4.0, 100.0]
@@ -51,15 +42,22 @@ def test_percentiles_stay_inside_the_sample():
     assert module._percentile(values, 0.5) == 3.0
 
 
-def test_it_refuses_to_tap_without_yes(capsys):
+def test_a_cycle_is_two_clicks_one_gap_and_one_wait():
+    module = _load()
+    args = SimpleNamespace(gap_min=0.1, gap_max=0.3, wait=1.0)
+
+    assert module._cycle_seconds(args) == pytest.approx(1.2)
+
+
+def test_it_refuses_to_click_without_yes(capsys):
     module = _load()
 
     exit_code = module.main(["--port", "/dev/null", "--count", "10"])
 
     out = capsys.readouterr().out
     assert exit_code == 0
-    assert "Refusing to tap without --yes" in out
-    assert "540,1200" in out, "the plan names the centre it would hit"
+    assert "Refusing to click without --yes" in out
+    assert "amove 500 500" in out, "the plan names the exact firmware conversation"
 
 
 def test_a_dry_run_needs_no_device_and_says_how_long_it_takes(capsys):
@@ -70,5 +68,15 @@ def test_a_dry_run_needs_no_device_and_says_how_long_it_takes(capsys):
     out = capsys.readouterr().out
     assert exit_code == 0
     assert "10000" in out
-    assert "108.3 min" in out, "10000 taps at the mean 0.65 s"
-    assert "First intervals would be" in out
+    assert "20000 clicks" in out
+    assert "200.0 min" in out, "10000 cycles at 1.2 s"
+    assert "First click gaps would be" in out
+
+
+def test_pointer_coordinates_are_validated_against_the_firmware_frame():
+    module = _load()
+
+    with pytest.raises(SystemExit):
+        module.main(["--port", "/dev/null", "--x", "1001", "--dry-run"])
+
+    assert module.POINTER_FRAME == 1000
