@@ -395,6 +395,41 @@ async def _input_readback(
     return payload
 
 
+#: ``ARTEMIS_INPUT_BARRIER=1`` keeps input actions out of a burst (ADR-022 D8). A burst member
+#: never meets the precondition gate (``if not burst:`` below), so an input that cannot be gated
+#: is an input nobody checked. Off by default alongside the other ADR-022 switches.
+ENV_INPUT_BARRIER = "ARTEMIS_INPUT_BARRIER"
+
+
+def input_barrier_enabled(env: dict[str, str] | None = None) -> bool:
+    source = os.environ if env is None else env
+    return str(source.get(ENV_INPUT_BARRIER) or "").strip().lower() in {"1", "true", "on", "yes"}
+
+
+def _action_sequence(actions: list[dict], *, barrier: bool) -> list[tuple[dict, bool]]:
+    """The actions paired with whether each one is a burst member (and so skips the gate).
+
+    With the barrier on, an input action always runs alone and gated, and the run of actions
+    around it is split into its own segments — the operator planned those coordinates against a
+    screen that had neither the text nor the field's focus.
+    """
+
+    if not barrier:
+        burst = len(actions) > 1
+        return [(action, burst) for action in actions]
+    sequence: list[tuple[dict, bool]] = []
+    run: list[dict] = []
+    for action in actions:
+        if str(action.get("action")) in TEXT_INPUT_ACTIONS:
+            sequence.extend((member, len(run) > 1) for member in run)
+            run = []
+            sequence.append((action, False))
+        else:
+            run.append(action)
+    sequence.extend((member, len(run) > 1) for member in run)
+    return sequence
+
+
 #: ``ARTEMIS_READBACK_CONTROL=1`` lets an unverified input stop the actions that depend on it
 #: (ADR-022 D2). Off by default: the decision is recorded (PR-1) but not applied until the
 #: device evidence says it is safe.
@@ -1004,13 +1039,14 @@ async def run_validation_loop(node, state: State) -> dict:
         return {}
 
     execution: list[dict] = []
-    actions_to_execute = list(actions)
+    sequence = _action_sequence(list(actions), barrier=input_barrier_enabled())
+    actions_to_execute = [action for action, _ in sequence]
     total_actions = len(actions_to_execute)
-    burst = total_actions > 1
+    burst = any(member_burst for _, member_burst in sequence)
     if burst:
         logger.info(
-            f"Fast-action burst: {total_actions} actions will fire back to back"
-            " without the safety net."
+            f"Fast-action burst: {sum(1 for _, b in sequence if b)} of {total_actions} actions"
+            " will fire back to back without the safety net."
         )
 
     session = await node._get_action_service()
@@ -1036,9 +1072,18 @@ async def run_validation_loop(node, state: State) -> dict:
     # longer exists -- on 2026-11-19 a bad locator hit raised the full-screen Terminal
     # over Safari and the rest of the burst typed into it (ADR-020). The baseline is
     # read once, at the screen the burst was planned from.
-    baseline_app = foreground_app(ctx) if burst else None
+    baseline_app: Any = None
+    baseline_segment_started = False
 
-    while actions_to_execute:
+    while sequence:
+        action_item, action_burst = sequence[0]
+        if action_burst and not baseline_segment_started:
+            # A fresh burst segment: its coordinates were planned from this screen.
+            baseline_app = foreground_app(ctx)
+            baseline_segment_started = True
+        elif not action_burst:
+            baseline_app = None
+            baseline_segment_started = False
         if baseline_app is not None and index > 0:
             current_app = foreground_app(ctx)
             if current_app is not None and not current_app.same_app(baseline_app):
@@ -1053,7 +1098,8 @@ async def run_validation_loop(node, state: State) -> dict:
                 )
                 break
 
-        action_item = actions_to_execute.pop(0)
+        sequence.pop(0)
+        actions_to_execute.pop(0)
         action_name = action_item.get("action")
 
         logger.info(f"Executing action: {action_name}")
@@ -1067,7 +1113,8 @@ async def run_validation_loop(node, state: State) -> dict:
 
         try:
             outcome = await _process_action(
-                node, state, session, action_item, action_name, last_screenshot_b64, burst=burst
+                node, state, session, action_item, action_name, last_screenshot_b64,
+                burst=action_burst,
             )
             success = outcome.success
             execution.append(outcome.action_item)
@@ -1123,12 +1170,14 @@ async def run_validation_loop(node, state: State) -> dict:
         index += 1
 
     # Append any skipped actions to the execution log
-    for skipped in actions_to_execute:
+    for skipped, skipped_burst in sequence:
         skipped_copy = dict(skipped)
-        if burst and abort_reason:
+        if skipped_burst and abort_reason:
             skipped_copy["attempts"] = [f"{BURST_SKIPPED_MARKER}: {abort_reason}"]
+        elif abort_reason:
+            skipped_copy["attempts"] = [f"Skipped: {abort_reason}"]
         else:
-            skipped_copy["attempts"] = [BURST_SKIPPED_MARKER if burst else "Skipped"]
+            skipped_copy["attempts"] = [BURST_SKIPPED_MARKER if skipped_burst else "Skipped"]
         execution.append(skipped_copy)
 
     report = {

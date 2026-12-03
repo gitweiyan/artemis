@@ -186,3 +186,76 @@ def test_without_the_switch_everything_runs_as_before(monkeypatch):
 
     assert executed == ["focus_and_input_text", "tap"]
     assert report["control_decision"] == "continue"
+
+
+# --- PR-4: an input action never rides in a burst (ADR-022 D8) -------------------------------
+
+
+def test_a_single_action_chunk_is_not_a_burst():
+    sequence = loop._action_sequence([{"action": "tap"}], barrier=True)
+
+    assert sequence == [({"action": "tap"}, False)]
+
+
+def test_an_input_action_is_split_out_and_runs_alone():
+    actions = [
+        {"action": "tap", "label": "a"},
+        {"action": "tap", "label": "b"},
+        {"action": "focus_and_input_text"},
+        {"action": "tap", "label": "c"},
+    ]
+
+    sequence = loop._action_sequence(actions, barrier=True)
+
+    assert [(a.get("label") or a["action"], burst) for a, burst in sequence] == [
+        ("a", True),
+        ("b", True),
+        ("focus_and_input_text", False),
+        ("c", False),
+    ]
+
+
+def test_the_barrier_switch_keeps_the_old_shape_when_off():
+    actions = [{"action": "tap"}, {"action": "focus_and_input_text"}]
+
+    sequence = loop._action_sequence(actions, barrier=False)
+
+    assert [burst for _, burst in sequence] == [True, True]
+
+
+def test_the_barrier_is_off_by_default():
+    assert loop.input_barrier_enabled({}) is False
+    assert loop.input_barrier_enabled({loop.ENV_INPUT_BARRIER: "1"}) is True
+
+
+def test_with_the_barrier_on_the_input_action_is_gated(monkeypatch):
+    monkeypatch.setenv(loop.ENV_INPUT_BARRIER, "1")
+    monkeypatch.setenv(loop.ENV_READBACK_CONTROL, "0")
+    actions = [
+        {"action": "tap", "label": "a"},
+        {"action": "focus_and_input_text"},
+        {"action": "tap", "label": "c"},
+    ]
+    seen: list[bool] = []
+    ctx = SimpleNamespace(data_engine=None, device=None, execution_setup=None)
+    node = _Node(ctx, actions)
+
+    async def _process(*_args, **kwargs):
+        seen.append(kwargs["burst"])
+        return _outcome(str(_args[3].get("action")))
+
+    monkeypatch.setattr(loop, "_process_action", _process)
+    monkeypatch.setattr(loop, "_record_action_start", lambda *_a, **_k: None)
+    monkeypatch.setattr(loop, "_record_action_end", lambda *_a, **_k: None)
+    monkeypatch.setattr(loop, "_absorb_post_screenshot", lambda *_a, **_k: None)
+    state = SimpleNamespace(
+        current_step_id=None,
+        open_incident=None,
+        operator_feedback=None,
+        structured_decisions="[]",
+        latest_screenshot=None,
+    )
+
+    asyncio.run(loop.run_validation_loop(node, state))
+
+    assert seen == [False, False, False], "every segment here is a single action"
