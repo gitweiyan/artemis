@@ -52,6 +52,7 @@ from artemis.agents.validator.categories import ValidationErrorCategory
 from artemis.agents.validator.incidents import (
     KIND_EXEC_ERROR,
     KIND_SAFETY_NET,
+    KIND_VERIFICATION,
     open_incident,
 )
 from artemis.data_engine.ids import ActionEvidence, ArtifactRef, DataIds
@@ -392,6 +393,64 @@ async def _input_readback(
             f"Input readback: {payload['state']} ({verdict.mode}, read '{payload['after_text'][:40]}')"
         )
     return payload
+
+
+#: ``ARTEMIS_READBACK_CONTROL=1`` lets an unverified input stop the actions that depend on it
+#: (ADR-022 D2). Off by default: the decision is recorded (PR-1) but not applied until the
+#: device evidence says it is safe.
+ENV_READBACK_CONTROL = "ARTEMIS_READBACK_CONTROL"
+#: ``ARTEMIS_READBACK_VERDICT_STATE=1`` lets the readback raise the recorded action state.
+ENV_READBACK_VERDICT_STATE = "ARTEMIS_READBACK_VERDICT_STATE"
+
+
+def readback_control_enabled(env: dict[str, str] | None = None) -> bool:
+    source = os.environ if env is None else env
+    return str(source.get(ENV_READBACK_CONTROL) or "").strip().lower() in {"1", "true", "on", "yes"}
+
+
+def readback_state_enabled(env: dict[str, str] | None = None) -> bool:
+    source = os.environ if env is None else env
+    return str(source.get(ENV_READBACK_VERDICT_STATE) or "").strip().lower() in {"1", "true", "on", "yes"}
+
+
+def _readback_stop_reason(outcome: "_ActionOutcome") -> str | None:
+    """Why the actions after this one must not run, or ``None``.
+
+    The input was dispatched and the field could not be confirmed to hold the payload. Continuing
+    means acting on a state nobody verified — and in a burst the remaining actions skip the
+    precondition gate entirely (``if not burst:`` above), so nothing else would catch it.
+    """
+
+    readback = outcome.readback
+    if not readback or not outcome.success:
+        return None
+    if readback.get("control_decision") != "stop_and_review":
+        return None
+    return f"readback {readback.get('state')}: {readback.get('reason') or 'field not confirmed'}"
+
+
+def _build_verification_incident(ctx, state: State, outcome: "_ActionOutcome", *, index: int, total: int) -> dict:
+    """The Operator-facing incident for "dispatched, but the field does not hold the payload"."""
+
+    from artemis.agents.validator.categories import ValidationErrorCategory
+
+    readback = outcome.readback or {}
+    return open_incident(
+        previous=getattr(state, "open_incident", None),
+        kind=KIND_VERIFICATION,
+        category=ValidationErrorCategory.VERIFICATION_FAILED,
+        reason=(
+            f"Input dispatched, but the field read back as {readback.get('state')}"
+            f" ({readback.get('reason')}). Field held {readback.get('after_text')!r},"
+            f" expected {readback.get('payload')!r}."
+        ),
+        action_item=outcome.action_item,
+        action_description=format_action_clean(_model_facing_action(ctx, outcome.action_item)),
+        action_index=index,
+        burst_size=total,
+        step_number=_current_step_number(ctx, state),
+        evidence=dict(readback),
+    )
 
 
 #: ``ARTEMIS_RESOLVE_BEFORE_GATE=0`` keeps the 2026-11 behaviour (gate on the model point).
@@ -1034,6 +1093,25 @@ async def run_validation_loop(node, state: State) -> dict:
         finally:
             CURRENT_TRACE_ID.reset(token)
 
+        stop_reason = _readback_stop_reason(outcome) if readback_control_enabled() else None
+        if stop_reason is not None:
+            abort_reason = stop_reason
+            readback_state = str((outcome.readback or {}).get("state") or "")
+            if readback_state == "not_verified":
+                incident = _build_verification_incident(
+                    ctx, state, outcome, index=index, total=total_actions
+                )
+                logger.warning(
+                    f"Input not verified ({stop_reason}). Opened a verification incident"
+                    " (the dispatch itself succeeded) and stopped the dependent actions."
+                )
+            else:
+                logger.warning(
+                    f"Input unconfirmed ({stop_reason}). Stopped the dependent actions"
+                    " without booking a failure."
+                )
+            break
+
         if not success:
             incident = _build_incident(ctx, state, outcome, index=index, total=total_actions)
             logger.warning(
@@ -1056,6 +1134,8 @@ async def run_validation_loop(node, state: State) -> dict:
     report = {
         "execution": execution,
         "status": "dispatched" if success else "failed",
+        "control_decision": "stop_and_review" if abort_reason and abort_reason.startswith("readback")
+        else "continue",
         "burst": burst,
         "incident": incident,
         "burst_aborted": abort_reason,

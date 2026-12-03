@@ -30,6 +30,9 @@ from artemis.agents.validator.categories import ValidationErrorCategory
 KIND_SAFETY_NET = "safety_net"
 #: The action was dispatched but the device/executor reported a failure.
 KIND_EXEC_ERROR = "exec_error"
+#: The action was dispatched and the screen was read back, but the field does not hold the
+#: payload (ADR-022). Distinct from ``KIND_EXEC_ERROR``: the device did accept the input.
+KIND_VERIFICATION = "verification"
 
 #: Keys of an action item that are bulky or internal and never useful to the
 #: Operator when the incident is rendered or persisted.
