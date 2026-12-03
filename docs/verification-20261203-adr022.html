@@ -56,7 +56,10 @@
 <tr><td>S1b</td><td>同一目标（修复后复跑）</td><td>全关</td><td><b><code>verified</code></b></td><td>✅ 指针停车生效</td></tr>
 <tr><td>S3</td><td>中文（拼音输入法）</td><td>全关</td><td><code>not_verified</code></td><td>✅ 负向对照通过（P2）</td></tr>
 <tr><td>S9</td><td>中文 + 立刻点搜索</td><td><code>INPUT_BARRIER=1</code></td><td><code>not_verified</code></td><td>✅ 回读正确；⚠️ 本次 Operator 未发 burst，PR-4 未在真机被触发</td></tr>
-<tr><td>S2</td><td>append 英文</td><td>—</td><td>—</td><td>未执行（本轮优先跑负向对照）</td></tr>
+<tr><td>S2</td><td>append（<code>clear_exist=false</code>，追加「2」）</td><td>全关</td><td><code>unknown</code> ×2</td><td>✅ 模式生效（<code>mode=append</code>）；❌ 判定不可用：一次框太窄切字（扩边 1 步仍贴边）、一次<b>无框</b>（<code>no trustworthy target_box</code>）</td></tr>
+<tr><td>S10</td><td>中文「耳机」+ 立刻点搜索</td><td><code>INPUT_BARRIER=1</code></td><td><code>not_verified</code> ×2</td><td>✅ 判定正确（字段是 <code>erii</code>/<code>eri</code>，汉字未提交）；⚠️ 未产生 burst</td></tr>
+<tr><td>S11</td><td>「打开京东搜索…」历史 burst 目标</td><td><code>INPUT_BARRIER=1</code></td><td><code>unknown</code> ×2</td><td>✅ <b>PR-2 闸门真机生效</b>（框 <code>[500,500,700,597]</code> 不含模型点 → 拒判）；⚠️ 仍未产生 burst</td></tr>
+<tr><td>S1c</td><td>指针停车修复后复跑（中文「机械键盘」）</td><td>全关</td><td><code>unknown</code></td><td>❌ 框切掉左侧 <code>j</code>（扩边 1 步不够）；⚠️ 帧里仍见指针在字段上，停车是否生效待查</td></tr>
 <tr><td>S4</td><td>错框（先点结果标题）</td><td>—</td><td>—</td><td>未执行；由 8 条离线用例 <code>p1_search_button</code>/<code>p3_result_title</code> 覆盖</td></tr>
 <tr><td>S5</td><td>清空后不输入</td><td>—</td><td>—</td><td>未执行；由离线用例 <code>different_text</code> 覆盖</td></tr>
 <tr><td>S6</td><td>长 payload</td><td>—</td><td>—</td><td>未执行（单测覆盖 <code>[:40]</code> 不再截断）</td></tr>
@@ -74,6 +77,7 @@
 <tr><td><code>duplicate_input_count</code></td><td><b>0</b></td><td>逐会话统计相同 payload 连续注入：4/4 会话均为 0</td></tr>
 <tr><td><code>p1_p3_regression</code></td><td><b>0</b></td><td>8 条离线用例 <code>--check</code> 全 PASS；真机未出现错框 verified</td></tr>
 <tr><td>重放一致性</td><td><b>6/6</b></td><td>6 条记录用归档帧重放，判定与当时一致（一条旧 <code>unknown</code> 因 2× 放大修复变为 verified）</td></tr>
+<tr><td>S2/S10/S11/S1c 触发的判定</td><td>—</td><td>全部 <code>unknown</code>/<code>not_verified</code>：<b>没有一次错误 verified</b>（gate 与扩边把错框都挡在判定之外）</td></tr>
 <tr><td>录像可用性</td><td><b>不可用</b></td><td><code>sessions.video_filepath = None</code> → 形态 B（video_analyzer）在本机台无法验证</td></tr>
 </tbody></table>
 </section>
@@ -97,6 +101,10 @@
 <tbody>
 <tr id="P1"><td>P1</td><td>点击后指针停在字段上，OCR 读到被遮挡的文字 → 假阴性 <code>not_verified</code></td>
 <td>派发用绝对指针（amove+aclick），指针停在框中心；回读截的是这一帧。修法：截图前 <code>mouse_move_abs(995,995)</code> + 0.35 s，指针离开文字区。已在真机复验（S1b verified）。</td><td>已修 <code>f01245d</code></td></tr>
+<tr id="P3"><td>P3</td><td>grounding 框质量：太窄切字 / 完全没有框 / 宽框含候选栏</td>
+<td>三次真机记录分别出现：框只覆盖文字左半段（扩边 2 步仍贴边）、<code>no trustworthy target_box</code>、宽框把 IME 候选栏一起裁进来。恢复路径：扩边上限、或改用行投影求字段范围、或在无框时直接判 unknown（已如此）。</td><td>待办</td></tr>
+<tr id="P4"><td>P4</td><td>burst 未能触发，PR-4 缺真机证据</td>
+<td>三次尝试（S9/S10/S11）Operator 都只提交单个动作，日志无 <code>Fast-action burst</code>。分段逻辑目前只有单测与 <code>_action_sequence</code> 用例覆盖。</td><td>待补用例</td></tr>
 <tr id="P2"><td>P2</td><td>中文输入只落拼音，回读无法判 verified</td>
 <td>线层把中文转拼音敲入，汉字需候选提交（Phase B 未实现）。回读结论正确（字段不是 payload），但代价是该字段永远拿不到 verified。</td><td>已知限制，记入台账</td></tr>
 </tbody></table>
