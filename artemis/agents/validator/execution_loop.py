@@ -376,6 +376,14 @@ async def _input_readback(
     )
     payload = verdict.as_dict()
     payload["frame_source"] = source
+    if payload["state"] == "unknown":
+        # ADR-022 D6: the only thing a VLM is asked about, and only for an observation. Its answer
+        # cannot retype, clear or change the verdict — the Operator decides that next turn.
+        from artemis.agents.validator.escalation import review_unknown
+
+        escalation = await review_unknown(getattr(node, "ctx", None), payload)
+        if escalation:
+            payload["escalation"] = escalation
     # Keep the frame the verdict actually read: the record's other frames are the ones the
     # *plan* looked at (the field still held its old text), so without this a wrong verdict
     # cannot be replayed — the replay reads the previous screen and disagrees with the run.

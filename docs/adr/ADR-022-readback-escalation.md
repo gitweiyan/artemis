@@ -138,6 +138,20 @@ burst 成员不跑前置门（§1）。因此输入类动作必须以**非 burst
 - iOS 上 `VERIFIED_SUCCESS` 覆盖率仍是 0（等 AX/UI Tree 或可信目标语义）。
 - 形态 B 需要一次 VLM 调用（2–3 s），且依赖外部服务；默认关闭。
 
+### 实施进度（2026-12-03）
+
+| PR | 状态 | 落点 |
+|---|---|---|
+| PR-1 投影 + `control_decision` 记录 | ✅ `e0f635a` | `friendly_step()` / `task_tree` / `readback.as_dict()` |
+| PR-2 Evidence Trust Gate | ✅ `e767f6d` | `readback._region_untrusted()` + P1/P3 用例 |
+| PR-3 `stop_and_review` | ✅ `74e9ccb` | `_readback_stop_reason()` + `KIND_VERIFICATION` |
+| PR-4 输入动作与 burst 隔离 | ✅ `de64249` | `_action_sequence()` |
+| PR-5 `video_analyzer` 观察（形态 B）+ Operator 指引（形态 A） | ✅ | `agents/validator/escalation.py` + `operator.json` |
+
+**仍未真机验证**：形态 B 依赖会话录像（`video_analyzer` 的 blackboard）；UVC 机台是否产出录像尚未确认，
+失败时会安全降级为形态 A。四个开关（`ARTEMIS_READBACK_CONTROL`、`ARTEMIS_INPUT_BARRIER`、
+`ARTEMIS_READBACK_VERDICT_STATE`、`ARTEMIS_READBACK_ESCALATION`）默认全关，需真机数据后再开。
+
 ### 后续
 
 - 框合法性校验 + 描述模板（独立改进项）以降低 `not_verified` 假阴性。

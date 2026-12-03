@@ -16,7 +16,8 @@
 
 Flag off (``agent.memory.transcript.enabled=false``): the legacy 2-message
 build must stay byte-for-byte identical — pinned by SHA-256 goldens recorded
-for the current template.
+for the current template; re-recorded 2026-12-03 when the prompt gained the Input Readback
+paragraph (ADR-022 D6 form A).
 
 Flag on: ``_build_prompt`` renders ``S + F + A + tail`` from the session
 transcript ledger; the turn's messages are staged after the tool loop and
@@ -54,8 +55,8 @@ from artemis.memory.transcript import (
 
 # SHA-256 snapshots of the legacy system message with the fixed inputs below.
 # Update these when an intentional template change alters the rendered prompt.
-GOLDEN_EMPTY_PLAN = "651451ab7052ccbb73c5ea3d3cf321149589ea63246bc4b5c31783d5690ed6ce"
-GOLDEN_SENTINEL_PLAN = "68ac3642389be1c830a473b60ed9ec8f6af0e48ef6f43ff50bbc1f369f37e453"
+GOLDEN_EMPTY_PLAN = "7d1d12dcebfdca6ecc6e4808ce2d652ba6961042473426dd8627f989ed6a3cb0"
+GOLDEN_SENTINEL_PLAN = "71f530f25f10ffe5e3aae3624b8377a2ab9f772f60381e6f0af4ce11870f8a9c"
 
 SCREENSHOT_B64 = base64.b64encode(b"fake-jpeg-bytes").decode("utf-8")
 
