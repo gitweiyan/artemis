@@ -331,10 +331,40 @@ READBACK_SLOT_MAX_AGE_S = 8.0
 #: the instant the action returns read an empty field (measured 2026-12-02). One settle, same
 #: order as the focus settle, before the live capture.
 READBACK_SETTLE_S = 1.0
+#: The click leaves the absolute pointer on the field, and OCR under that dot reads "AirPors P 02"
+#: for "AirPods Pro 2" (measured 2026-12-03, S1 on the rig). Park it in the corner, let the phone
+#: redraw the pointer, then read.
+POINTER_PARK_SETTLE_S = 0.35
+POINTER_PARK_POINT = (995, 995)
+
+
+async def _park_pointer(session: Any) -> bool:
+    """Move the absolute pointer into the corner so it does not sit on the text.
+
+    Only platforms whose control exposes ``mouse_move_abs`` have a pointer to park; on the others
+    this is a no-op and the readback is unchanged.
+    """
+
+    control = getattr(session, "control", None)
+    move = getattr(control, "mouse_move_abs", None)
+    if move is None:
+        return False
+    try:
+        await asyncio.to_thread(move, *POINTER_PARK_POINT)
+        await asyncio.sleep(POINTER_PARK_SETTLE_S)
+        return True
+    except Exception as error:  # noqa: BLE001 - parking is a courtesy, not a prerequisite
+        logger.debug(f"Input readback: could not park the pointer: {error!r}")
+        return False
 
 
 async def _input_readback(
-    node: Any, state: Any, action_item: dict, action_name: str, started_at: float
+    node: Any,
+    state: Any,
+    action_item: dict,
+    action_name: str,
+    started_at: float,
+    session: Any = None,
 ) -> dict[str, Any] | None:
     """Read the field back, from this action's own post frame (R1: record only).
 
@@ -363,6 +393,8 @@ async def _input_readback(
         data, age = frame
     else:
         await asyncio.sleep(READBACK_SETTLE_S)
+        if await _park_pointer(session):
+            source = "capture"
         data = await _capture_live_screenshot(_observation_port(node), "readback frame")
         age = 0.0
         source = "capture"
@@ -689,7 +721,9 @@ async def _process_action(
     if outcome.shadow_after_b64 is None:
         outcome.shadow_after_b64 = _shadow_frame(state, since=started_at)
 
-    outcome.readback = await _input_readback(node, state, action_item, action_name, started_at)
+    outcome.readback = await _input_readback(
+        node, state, action_item, action_name, started_at, session
+    )
 
     if not outcome.success:
         degradations.record(

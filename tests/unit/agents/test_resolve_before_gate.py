@@ -17,6 +17,7 @@
 from __future__ import annotations
 
 import asyncio
+import time
 from types import SimpleNamespace
 
 from artemis.agents.validator.execution_loop import (
@@ -965,3 +966,62 @@ def test_the_record_carries_control_decision_without_acting_on_it(tmp_path, monk
     assert outcome.readback["authority"] == "grounding_box"
     assert outcome.readback["control_decision"] == "stop_and_review"
     assert outcome.success is True, "PR-1 records the decision; PR-3 applies it"
+
+
+def test_the_pointer_is_parked_before_the_readback_frame_is_taken(tmp_path, monkeypatch):
+    """S1 on the rig: the click left the pointer on the field and OCR read "AirPors P 02"."""
+
+    import os
+    from unittest.mock import patch
+
+    from artemis.agents.validator.categories import ValidationErrorCategory
+    from artemis.agents.validator.execution_loop import _process_action
+
+    shot = tmp_path / "after.png"
+    shot.write_bytes(b"not-an-image")
+    old = time.time() - 12.0
+    os.utime(shot, (old, old))
+    monkeypatch.setenv("ARTEMIS_SHADOW_ASSERTIONS", "0")
+    monkeypatch.setenv("ARTEMIS_INPUT_READBACK", "1")
+    monkeypatch.setattr(
+        "artemis.agents.validator.execution_loop.POINTER_PARK_SETTLE_S", 0.0
+    )
+
+    order: list[str] = []
+
+    class _Control:
+        def mouse_move_abs(self, x, y):
+            order.append(f"park {x},{y}")
+
+    session = SimpleNamespace(control=_Control())
+
+    async def _capture(_port, _what):
+        order.append("capture")
+        return None
+
+    async def _gate(*_args, **_kwargs):
+        return True, ValidationErrorCategory.PIXEL_BYPASSED, ""
+
+    item = {
+        "action": "focus_and_input_text",
+        "normalized_coordinates": [500, 120],
+        "target_box": [100, 200, 600, 260],
+        "text": "AirPods Pro",
+    }
+    with (
+        patch("artemis.agents.validator.execution_loop._run_precondition_gate", _gate),
+        patch("artemis.agents.validator.execution_loop._capture_live_screenshot", _capture),
+    ):
+        asyncio.run(
+            _process_action(
+                _readback_node(),
+                SimpleNamespace(latest_screenshot=str(shot), current_step_id=None),
+                session,
+                item,
+                "focus_and_input_text",
+                "pre",
+                burst=False,
+            )
+        )
+
+    assert order == ["park 995,995", "capture"], "the dot must move before the frame is read"
