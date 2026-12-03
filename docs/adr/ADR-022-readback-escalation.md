@@ -1,6 +1,6 @@
 # ADR-022: 回读的三种事实分离、可信闸门与 `unknown` 的复核路径
 
-- **Status:** Proposed（rev 3，2026-12-03；按审计 `docs/SHOWCASE_RESULT_20261203-1.md` 的三条 P0 修订）
+- **Status:** **Accepted**（rev 3，2026-12-03 批准；按审计 `docs/SHOWCASE_RESULT_20261203-1.md` 的三条 P0 修订）
 - **Date:** 2026-12-02（初版）· 2026-12-03（rev 2 状态机）· 2026-12-03（rev 3 事实分离）
 - **Owners:** artemis 维护者
 - **Blocks:** R2（`not_verified`/`unknown` 时停止依赖动作）、`unknown` 的复核路径、输入动作与 burst 的隔离
@@ -199,6 +199,7 @@ burst 成员不跑前置门（§1）。因此输入类动作必须以**非 burst
 | 2026-12-02 | Proposed | 初版：五值升级契约 | 7 条真机记录显示 not_verified/unknown 混着裁剪与语义两类 |
 | 2026-12-03 | Proposed | rev 2：复用 ADR-004 状态机 | `VERIFIED_*` 从未被写入，契约位置空着 |
 | 2026-12-03 | Proposed | rev 3：三事实分离 + 权威闸门 + `unknown` 停机 | 审计 P0-1/P0-2/P0-3 全部成立 |
+| 2026-12-03 | **Accepted** | rev 3 获批准，按 §7 的 PR-1…PR-5 实施 | owner 确认；PR-1（投影 + `control_decision`）已落地 |
 
 ### 审计意见处置（`docs/SHOWCASE_RESULT_20261203-1.md`）
 

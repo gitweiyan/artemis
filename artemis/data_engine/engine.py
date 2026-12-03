@@ -338,6 +338,44 @@ def relative_time_label(timestamp: float | None, session_start_time: float | Non
     return f"{timestamp - session_start_time:.1f}s"
 
 
+#: Keys of an action record that are useful when the readback is projected into history.
+_READBACK_PROJECTION_KEYS = (
+    "state",
+    "authority",
+    "reason",
+    "payload",
+    "frame",
+    "expand_steps",
+    "control_decision",
+)
+
+
+def step_readback_summary(traces: list[Any] | None) -> dict[str, Any] | None:
+    """The readback of the step's last input action, or ``None``.
+
+    `build_interleaved_events()` keeps only ``llm_call`` / ``tool`` / ``agent`` traces, so an
+    ``action`` trace never reaches the agents' history. This is the one place that reads it back
+    (ADR-022 D5): a compact summary rather than the raw payload, because the point is that Planner
+    and Checker can see *whether the input landed*, not that they re-run the decision.
+    """
+
+    for trace in reversed(traces or []):
+        if getattr(trace, "type", "") != "action":
+            continue
+        payload = getattr(trace, "payload", None) or {}
+        if not isinstance(payload, dict):
+            continue
+        block = payload.get("readback")
+        if not isinstance(block, dict) or not block.get("state"):
+            continue
+        summary = {key: block[key] for key in _READBACK_PROJECTION_KEYS if key in block}
+        action = payload.get("action")
+        if isinstance(action, dict) and action.get("action"):
+            summary.setdefault("action", action.get("action"))
+        return summary
+    return None
+
+
 def friendly_step(
     step: StepRecord,
     traces: list[TraceRecord],
@@ -368,6 +406,10 @@ def friendly_step(
     step_dict["tool_calls"] = [
         e for e in step_dict["interleaved_events"] if e["type"] == "tool_call"
     ]
+
+    readback = step_readback_summary(traces)
+    if readback is not None:
+        step_dict["readback"] = readback
 
     # Normalize physical coordinates to normalized ones for agent consumption
     try:

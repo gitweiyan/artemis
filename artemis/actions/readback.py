@@ -40,7 +40,11 @@ from typing import Any, Callable
 from PIL import Image
 
 __all__ = [
+    "AUTHORITY_GROUNDING_BOX",
+    "AUTHORITY_UI_TREE",
     "BOX_INSET_RATIO",
+    "CONTROL_CONTINUE",
+    "CONTROL_STOP_AND_REVIEW",
     "ENV_READBACK",
     "MODE_APPEND",
     "MODE_REPLACE",
@@ -63,6 +67,17 @@ STATE_UNKNOWN = "unknown"
 
 MODE_REPLACE = "replace"
 MODE_APPEND = "append"
+
+#: How much the target region can be trusted (ADR-022 D3). Only ``ui_tree`` may produce an
+#: authoritative verdict; a grounding box is the whole evidence chain on a UVC rig, and it has
+#: been observed to land on a neighbouring button or a result title.
+AUTHORITY_UI_TREE = "ui_tree"
+AUTHORITY_GROUNDING_BOX = "grounding_box"
+
+#: What the loop may do next, given the verdict (ADR-022 D2). Recorded here so the action record
+#: carries all three facts (dispatch / readback / control); the loop applies it from PR-3.
+CONTROL_CONTINUE = "continue"
+CONTROL_STOP_AND_REVIEW = "stop_and_review"
 
 #: A frame this much older than the action is not evidence (the capture card lags 0.2-2 s).
 FRAME_SLACK_S = 1.0
@@ -136,8 +151,15 @@ class Readback:
     after_text: str = ""
     box: tuple[int, int, int, int] | None = None
     box_source: str = ""
+    authority: str = AUTHORITY_GROUNDING_BOX
     frame_age_s: float | None = None
     expand_steps: int = 0
+
+    @property
+    def control_decision(self) -> str:
+        """Stop before dependent actions unless the field was verified."""
+
+        return CONTROL_CONTINUE if self.state == STATE_VERIFIED else CONTROL_STOP_AND_REVIEW
 
     @property
     def verified(self) -> bool:
@@ -152,6 +174,8 @@ class Readback:
             "after_text": self.after_text,
             "box": list(self.box) if self.box else None,
             "box_source": self.box_source,
+            "authority": self.authority,
+            "control_decision": self.control_decision,
             "frame_age_s": self.frame_age_s,
             "expand_steps": self.expand_steps,
         }
@@ -231,7 +255,9 @@ def _read(
 
     try:
         reading = ocr(crop)
-    except Exception as error:  # noqa: BLE001 - a failing OCR engine is "cannot tell"
+    except Exception:  # noqa: BLE001 - a failing OCR engine is "cannot tell"
+        return None, False, False
+    if reading is None:
         return None, False, False
     if isinstance(reading, tuple):
         if len(reading) >= 3:
@@ -335,7 +361,7 @@ def readback(
         return Readback(STATE_UNKNOWN, reason="box too small or frame undecodable", box=box, box_source="grounding_box", **base)
     after_text, clipped_left, clipped_right = _read(ocr, crop)
     if after_text is None:
-        return Readback(STATE_UNKNOWN, reason="OCR failed", box=box, box_source="grounding_box", **base)
+        return Readback(STATE_UNKNOWN, reason="no readable text", box=box, box_source="grounding_box", **base)
     read_box = box
     steps = 0
     # The box can stop inside the text (record 4 on the rig: [68,93,325,113] cut the "2" off

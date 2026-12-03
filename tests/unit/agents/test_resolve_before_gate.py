@@ -924,3 +924,44 @@ def test_no_frame_means_nothing_to_archive(monkeypatch):
 
     assert outcome.readback is not None and outcome.readback["state"] == "unknown"
     assert engine.calls == 0, "no frame, nothing to archive"
+
+
+def test_the_record_carries_control_decision_without_acting_on_it(tmp_path, monkeypatch):
+    """PR-1: the verdict, its authority and the control decision are recorded only."""
+
+    from unittest.mock import patch
+
+    from artemis.agents.validator.categories import ValidationErrorCategory
+    from artemis.agents.validator.execution_loop import _process_action
+
+    shot = tmp_path / "after.png"
+    shot.write_bytes(b"not-an-image")
+    monkeypatch.setenv("ARTEMIS_SHADOW_ASSERTIONS", "0")
+    monkeypatch.setenv("ARTEMIS_INPUT_READBACK", "1")
+
+    async def _gate(*_args, **_kwargs):
+        return True, ValidationErrorCategory.PIXEL_BYPASSED, ""
+
+    item = {
+        "action": "focus_and_input_text",
+        "normalized_coordinates": [500, 120],
+        "target_box": [100, 200, 600, 260],
+        "text": "AirPods Pro",
+    }
+    with patch("artemis.agents.validator.execution_loop._run_precondition_gate", _gate):
+        outcome = asyncio.run(
+            _process_action(
+                _readback_node(),
+                SimpleNamespace(latest_screenshot=str(shot), current_step_id=None),
+                SimpleNamespace(resolve_target=lambda *_a: None),
+                item,
+                "focus_and_input_text",
+                "pre",
+                burst=False,
+            )
+        )
+
+    assert outcome.readback is not None
+    assert outcome.readback["authority"] == "grounding_box"
+    assert outcome.readback["control_decision"] == "stop_and_review"
+    assert outcome.success is True, "PR-1 records the decision; PR-3 applies it"

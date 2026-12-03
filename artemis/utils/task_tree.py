@@ -378,6 +378,7 @@ def safe_parse_validation_result(result: Any) -> list:
 #: same renderer replays a Flash turn (no Operator) and a Pro Operator turn,
 #: and every Pro agent (Checker, Diagnoser, Outputter) reads them.
 REASONING_BLOCK_LABEL = "[Reasoning & tool calls]"
+READBACK_BLOCK_LABEL = "[Readback]"
 ACTION_BLOCK_LABEL = "[Action]"
 BURST_BLOCK_LABEL = "[Fast-Action Burst]"
 
@@ -875,6 +876,17 @@ def _render_step_detailed(
                 )
             else:
                 step_line += f"\n  * {ACTION_BLOCK_LABEL}: {action_clean}"
+
+    # 5b. Readback: what the field held afterwards, not whether the screen changed.
+    readback = step.get("readback")
+    if isinstance(readback, dict) and readback.get("state"):
+        reason = str(readback.get("reason") or "").strip()
+        readback_line = f"\n  * {READBACK_BLOCK_LABEL}: {readback['state']}"
+        if reason:
+            readback_line += f" — {reason}"
+        if str(readback.get("control_decision") or "") == "stop_and_review":
+            readback_line += " (stopped before dependent actions)"
+        step_line += readback_line
 
     # 6. Render Pre-Execution Safety Net
     if intercepted:

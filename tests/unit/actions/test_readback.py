@@ -349,3 +349,19 @@ def test_a_short_crop_is_upscaled_before_ocr(monkeypatch):
 
     assert sizes[0] == (710, 98), "a field-height crop is rendered at 2x"
     assert sizes[1] == (400, 200), "a tall crop is passed through untouched"
+
+
+def test_the_verdict_also_says_how_far_to_trust_it_and_what_to_do_next():
+    """ADR-022 D1/D3: the record carries dispatch, readback and control as three facts."""
+
+    verified = readback(_replace(), _frame(), ocr=lambda _c: "AirPods Pro")
+    refused = readback(_replace(), _frame(), ocr=lambda _c: "蓝牙耳机")
+    blind = readback(_replace(), _frame(), ocr=lambda _c: None)
+
+    assert verified.authority == "grounding_box", "a UVC rig has no UI tree to trust"
+    assert verified.control_decision == "continue"
+    assert refused.control_decision == "stop_and_review"
+    assert blind.state == STATE_UNKNOWN
+    assert blind.control_decision == "stop_and_review", "an unreadable field is not a green light"
+    assert refused.as_dict()["authority"] == "grounding_box"
+    assert blind.as_dict()["control_decision"] == "stop_and_review"

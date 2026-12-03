@@ -44,7 +44,7 @@
 | ADR-019 | [键盘词汇、作用域与线层解析（KeyboardVocabulary）](ADR-019-keyboard-vocabulary.md) | `press_key` 声明/校验/提示词投影；ADR-020（App 配方 + `window.inspect`）的前置 | **Accepted**（2026-11-19） |
 | ADR-020 | [前台应用观测（WindowInspect）与焦点守卫](ADR-020-window-inspect-focus-guards.md) | 连发失效检测；`input_text` 归属/连续性断言；app 级键门控的前置 | **Accepted**（2026-11-19） |
 | ADR-021 | [运行时四档模型（T0 反射 / T1 快控 / T2 定位传感器 / T3 慢脑）与升级契约](ADR-021-runtime-tiers-and-escalation.md) | Action Chunk 协议（含受控抢占与弹窗恢复目录）；断言原语；按步路由；守卫与预算可见性 | **Proposed**（2026-11-24）；**D3 + D6 部分批准**（2026-11-26） |
-| ADR-022 | [回读的三事实分离、可信闸门与 `unknown` 的复核路径](ADR-022-readback-escalation.md) | R2（停止依赖动作）；Evidence Trust Gate；输入动作与 burst 隔离 | **Proposed**（2026-12-03 rev 3，按审计修订） |
+| ADR-022 | [回读的三事实分离、可信闸门与 `unknown` 的复核路径](ADR-022-readback-escalation.md) | R2（停止依赖动作）；Evidence Trust Gate；输入动作与 burst 隔离 | **Accepted**（2026-12-03 rev 3，按审计修订） |
 
 ## 推荐决策顺序
 
