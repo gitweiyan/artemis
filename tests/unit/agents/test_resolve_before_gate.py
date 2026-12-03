@@ -1025,3 +1025,35 @@ def test_the_pointer_is_parked_before_the_readback_frame_is_taken(tmp_path, monk
         )
 
     assert order == ["park 995,995", "capture"], "the dot must move before the frame is read"
+
+
+def test_parking_goes_through_the_sink_the_session_exposes():
+    from artemis.agents.validator import execution_loop as loop
+
+    """The session holds a *list* of sinks; the old attribute lookup silently did nothing."""
+
+    class _Result:
+        ok = True
+
+    class _Sink:
+        def __init__(self):
+            self.moves: list[tuple[int, int]] = []
+
+        async def move_abs(self, x, y):
+            self.moves.append((x, y))
+            return _Result()
+
+    class _Session:
+        def __init__(self):
+            self.sink = _Sink()
+            self.control = []  # a bare list, as DeviceSession holds it
+
+        def control_for(self, *, absolute):
+            assert absolute is True
+            return self.sink
+
+    session = _Session()
+
+    asyncio.run(loop._park_pointer(session))
+
+    assert session.sink.moves == [(995, 995)], "the pointer must actually move"

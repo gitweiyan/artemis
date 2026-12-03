@@ -341,16 +341,35 @@ POINTER_PARK_POINT = (995, 995)
 async def _park_pointer(session: Any) -> bool:
     """Move the absolute pointer into the corner so it does not sit on the text.
 
-    Only platforms whose control exposes ``mouse_move_abs`` have a pointer to park; on the others
-    this is a no-op and the readback is unchanged.
+    The session exposes its sinks through ``control_for(absolute=True)``; a bare controller (unit
+    tests, simple sessions) is accepted as a fallback. Either way this is a courtesy: a platform
+    without an absolute pointer, or a failed move, leaves the readback exactly as it was.
     """
 
-    control = getattr(session, "control", None)
-    move = getattr(control, "mouse_move_abs", None)
-    if move is None:
-        return False
+    sink = None
+    find = getattr(session, "control_for", None)
+    if callable(find):
+        try:
+            sink = find(absolute=True)
+        except Exception:  # noqa: BLE001 - no absolute sink is a normal platform difference
+            sink = None
+    move = getattr(sink, "move_abs", None)
     try:
-        await asyncio.to_thread(move, *POINTER_PARK_POINT)
+        if callable(move):
+            result = await move(*POINTER_PARK_POINT)
+            if not getattr(result, "ok", True):
+                return False
+        else:
+            control = getattr(session, "control", None)
+            if isinstance(control, (list, tuple)):
+                control = next(
+                    (item for item in control if callable(getattr(item, "mouse_move_abs", None))),
+                    None,
+                )
+            legacy = getattr(control, "mouse_move_abs", None)
+            if not callable(legacy):
+                return False
+            await asyncio.to_thread(legacy, *POINTER_PARK_POINT)
         await asyncio.sleep(POINTER_PARK_SETTLE_S)
         return True
     except Exception as error:  # noqa: BLE001 - parking is a courtesy, not a prerequisite
