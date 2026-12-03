@@ -27,6 +27,8 @@ import pytest
 from PIL import Image
 
 from artemis.actions.readback import (
+    AUTHORITY_GROUNDING_BOX,
+    AUTHORITY_UI_TREE,
     ENV_READBACK,
     MODE_APPEND,
     MODE_REPLACE,
@@ -176,7 +178,7 @@ def test_the_box_is_inset_so_its_own_affordances_do_not_join_the_text():
     # box is 800x100 px on a 1000x1000 frame; 4% of each side is 32 px horizontally, 4 px vertically
     readback(_replace(target_box=[100, 400, 900, 500]), frame, ocr=_size_reading)
 
-    assert seen == [(800 - 2 * 32, 100 - 2 * 4)]
+    assert seen == [(800 - 2 * 32, 100 - 2 * 4)]  # 4% of each side, in pixels
 
 
 def _text_box(text, box):
@@ -286,21 +288,21 @@ def test_a_clipped_box_is_expanded_until_the_text_is_whole():
     """Record 4 on the rig: box [68,93,325,113] stopped after "AirPodsPro", the field held
     "AirPods Pro 2". Expanding the clipped side must recover the whole text."""
 
-    reader, calls = _width_reader({200: ("AirPodsPro 2", False, False), 0: ("AirPodsPro", False, True)})
-    item = _replace(text="AirPods Pro 2", target_box=[100, 400, 300, 500])
+    reader, calls = _width_reader({400: ("AirPodsPro 2", False, False), 0: ("AirPodsPro", False, True)})
+    item = _replace(text="AirPods Pro 2", target_box=[100, 400, 500, 460])
     result = readback(item, _frame(size=(1000, 1000)), ocr=reader)
 
     assert result.state == STATE_VERIFIED
     assert len(calls) == 2, "one read, one expand"
     assert result.as_dict()["expand_steps"] == 1
-    assert result.box[2] > 300, "the recorded box is the one that was actually read"
+    assert result.box[2] > 500, "the recorded box is the one that was actually read"
 
 
 def test_an_expansion_that_reveals_a_neighbour_is_not_trusted():
     """Growing the crop can pull in the search button's label; that is a different text."""
 
-    reader, _ = _width_reader({200: ("搜索", False, False), 0: ("AirPodsPro", False, True)})
-    item = _replace(text="AirPods Pro 2", target_box=[100, 400, 300, 500])
+    reader, _ = _width_reader({400: ("搜索", False, False), 0: ("AirPodsPro", False, True)})
+    item = _replace(text="AirPods Pro 2", target_box=[100, 400, 500, 460])
     result = readback(item, _frame(size=(1000, 1000)), ocr=reader)
 
     assert result.state == STATE_UNKNOWN
@@ -309,7 +311,7 @@ def test_an_expansion_that_reveals_a_neighbour_is_not_trusted():
 
 def test_still_clipped_after_two_expansions_is_unknown():
     reader, calls = _width_reader({0: ("AirPodsPro", False, True)})
-    result = readback(_replace(target_box=[100, 400, 300, 500]), _frame(size=(1000, 1000)), ocr=reader)
+    result = readback(_replace(target_box=[100, 400, 500, 460]), _frame(size=(1000, 1000)), ocr=reader)
 
     assert result.state == STATE_UNKNOWN
     assert len(calls) == 3, "the first read plus two expansions, never more"
@@ -365,3 +367,38 @@ def test_the_verdict_also_says_how_far_to_trust_it_and_what_to_do_next():
     assert blind.control_decision == "stop_and_review", "an unreadable field is not a green light"
     assert refused.as_dict()["authority"] == "grounding_box"
     assert blind.as_dict()["control_decision"] == "stop_and_review"
+
+
+# --- Evidence Trust Gate (ADR-022 D3/PR-2): a region we cannot trust is not a verdict --------
+
+
+def test_a_box_that_excludes_its_own_point_is_not_trusted():
+    """The rig produced this: a box around the search *button*, and one around a result title."""
+
+    item = _replace(target_box=[795, 133, 936, 166], model_normalized_coordinates=[236, 100])
+    result = readback(item, _frame(size=(448, 973)), ocr=lambda _c: "AirPods Pro")
+
+    assert result.state == STATE_UNKNOWN
+    assert "point" in result.reason
+
+
+def test_a_box_that_is_not_field_shaped_is_not_trusted():
+    square = _replace(target_box=[400, 400, 500, 500], model_normalized_coordinates=[450, 450])
+    tall = _replace(target_box=[100, 100, 900, 600], model_normalized_coordinates=[500, 300])
+
+    assert readback(square, _frame(size=(448, 973)), ocr=lambda _c: "x").state == STATE_UNKNOWN
+    assert readback(tall, _frame(size=(448, 973)), ocr=lambda _c: "x").state == STATE_UNKNOWN
+
+
+def test_a_trustworthy_region_still_gets_its_verdict():
+    item = _replace(target_box=[65, 91, 933, 161], model_normalized_coordinates=[209, 106])
+
+    assert readback(item, _frame(size=(448, 973)), ocr=lambda _c: "AirPods Pro").state == STATE_VERIFIED
+
+
+def test_an_authoritative_source_is_marked_as_such():
+    plain = readback(_replace(), _frame(), ocr=lambda _c: "AirPods Pro")
+    tree = readback(_replace(target_box_source="ui_tree"), _frame(), ocr=lambda _c: "AirPods Pro")
+
+    assert plain.authority == AUTHORITY_GROUNDING_BOX
+    assert tree.authority == AUTHORITY_UI_TREE

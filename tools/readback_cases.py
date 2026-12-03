@@ -50,16 +50,15 @@ def _verdict(case: dict):
     reader = default_reader()
     if reader is None:
         raise SystemExit("no OCR engine on this machine: cannot check the cases")
-    return readback(
-        {
-            "action": "focus_and_input_text",
-            "text": case["payload"],
-            "target_box": case["box"],
-            "clear_before_input": case["mode"] == "replace",
-        },
-        (FIXTURES / case["frame"]).read_bytes(),
-        ocr=reader,
-    )
+    item = {
+        "action": "focus_and_input_text",
+        "text": case["payload"],
+        "target_box": case["box"],
+        "clear_before_input": case["mode"] == "replace",
+    }
+    if case.get("model_point"):
+        item["model_normalized_coordinates"] = case["model_point"]
+    return readback(item, (FIXTURES / case["frame"]).read_bytes(), ocr=reader)
 
 
 def check() -> int:

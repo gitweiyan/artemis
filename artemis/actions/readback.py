@@ -74,6 +74,13 @@ MODE_APPEND = "append"
 AUTHORITY_UI_TREE = "ui_tree"
 AUTHORITY_GROUNDING_BOX = "grounding_box"
 
+#: What a field looks like in the 0-1000 grid: a wide, short strip. Measured on the rig's
+#: search bars — the JD bar is 868x70, the WeChat bar 862x55 — while a button is 141x33 and a
+#: result title 161x21; the shapes overlap, so these are sanity bounds, not a classifier.
+MIN_FIELD_ASPECT = 3.0
+MAX_BOX_HEIGHT_SHARE = 0.12
+MAX_BOX_AREA_SHARE = 0.40
+
 #: What the loop may do next, given the verdict (ADR-022 D2). Recorded here so the action record
 #: carries all three facts (dispatch / readback / control); the loop applies it from PR-3.
 CONTROL_CONTINUE = "continue"
@@ -313,6 +320,53 @@ def _rect(frame_size: tuple[int, int], box: tuple[int, int, int, int]) -> tuple[
     return (x0, y0, x1, y1)
 
 
+def _open(frame: bytes):
+    try:
+        return Image.open(io.BytesIO(frame)).convert("RGB")
+    except Exception:  # noqa: BLE001 - an undecodable frame is "cannot tell"
+        return None
+
+
+def _authority(action_item: dict[str, Any]) -> str:
+    """Which source produced the region. Only a UI tree may claim an authoritative verdict."""
+
+    return AUTHORITY_UI_TREE if action_item.get("target_box_source") == AUTHORITY_UI_TREE else AUTHORITY_GROUNDING_BOX
+
+
+def _region_untrusted(
+    action_item: dict[str, Any], box: tuple[int, int, int, int], frame_size: tuple[int, int]
+) -> str | None:
+    """Why this region cannot be treated as the field, or ``None`` when it can.
+
+    The rig supplied both failures this guards against: a box drawn on the search *button*
+    (payload "搜索" would have verified) and a box drawn on a result title whose text happens to
+    be the query. Neither is a field, and neither contains the point the locator answered with.
+    """
+
+    left, top, right, bottom = box
+    point = action_item.get("model_normalized_coordinates")
+    if isinstance(point, (list, tuple)) and len(point) == 2:
+        try:
+            px, py = float(point[0]), float(point[1])
+        except (TypeError, ValueError):
+            px = py = None  # type: ignore[assignment]
+        if px is not None and py is not None:
+            if not (left <= px <= right and top <= py <= bottom):
+                return "the box does not contain the point it came from"
+    width, height = frame_size
+    box_w = (right - left) / 1000 * width
+    box_h = (bottom - top) / 1000 * height
+    if box_w <= 0 or box_h <= 0:
+        return "empty box"
+    if box_w / box_h < MIN_FIELD_ASPECT:
+        return "the box is not field-shaped"
+    if (bottom - top) / 1000 > MAX_BOX_HEIGHT_SHARE:
+        return "the box is too tall to be a field"
+    if ((right - left) / 1000) * ((bottom - top) / 1000) > MAX_BOX_AREA_SHARE:
+        return "the box covers too much of the screen"
+    return None
+
+
 def _crop(frame: bytes, box: tuple[int, int, int, int]) -> bytes | None:
     crop, _rect_used = _crop_with_rect(frame, box)
     return crop
@@ -356,12 +410,40 @@ def readback(
         return Readback(STATE_UNKNOWN, reason="no trustworthy target_box", **base)
     if ocr is None:
         return Readback(STATE_UNKNOWN, reason="no OCR available", box=box, box_source="grounding_box", **base)
+    image = _open(frame)
+    if image is None:
+        return Readback(STATE_UNKNOWN, reason="frame undecodable", box=box, box_source="grounding_box", **base)
+    authority = _authority(action_item)
+    untrusted = _region_untrusted(action_item, box, image.size)
+    if untrusted is not None:
+        return Readback(
+            STATE_UNKNOWN,
+            reason=f"target region not trustworthy: {untrusted}",
+            box=box,
+            box_source="grounding_box",
+            authority=authority,
+            **base,
+        )
     crop, _ = _crop_with_rect(frame, box)
     if crop is None:
-        return Readback(STATE_UNKNOWN, reason="box too small or frame undecodable", box=box, box_source="grounding_box", **base)
+        return Readback(
+            STATE_UNKNOWN,
+            reason="box too small to read",
+            box=box,
+            box_source="grounding_box",
+            authority=authority,
+            **base,
+        )
     after_text, clipped_left, clipped_right = _read(ocr, crop)
     if after_text is None:
-        return Readback(STATE_UNKNOWN, reason="no readable text", box=box, box_source="grounding_box", **base)
+        return Readback(
+            STATE_UNKNOWN,
+            reason="no readable text",
+            box=box,
+            box_source="grounding_box",
+            authority=authority,
+            **base,
+        )
     read_box = box
     steps = 0
     # The box can stop inside the text (record 4 on the rig: [68,93,325,113] cut the "2" off
@@ -383,6 +465,7 @@ def readback(
     evidence = {
         "box": read_box,
         "box_source": "grounding_box",
+        "authority": authority,
         "after_text": after_text,
         "expand_steps": steps,
         **base,

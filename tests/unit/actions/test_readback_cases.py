@@ -17,7 +17,8 @@
 Every case is a real crop with a real box, frozen with the verdict it produced, so a rule change
 that repairs one case at another's expense shows up here instead of on the device. The set covers
 each branch once: the filter row under the bar, the clear button, a box that cuts the text, the
-magnifier read as a letter, an input method's half-typed prefix, and a field holding other text.
+magnifier read as a letter, an input method's half-typed prefix, a field holding other text, and
+the two wrong regions the audit named (the search button, a result title).
 """
 
 from __future__ import annotations
@@ -43,13 +44,16 @@ def reader():
 
 @pytest.mark.parametrize("case", CASES, ids=[case["id"] for case in CASES])
 def test_the_verdict_on_a_recorded_device_frame(case, reader):
+    item = {
+        "action": "focus_and_input_text",
+        "text": case["payload"],
+        "target_box": case["box"],
+        "clear_before_input": case["mode"] == "replace",
+    }
+    if case.get("model_point"):
+        item["model_normalized_coordinates"] = case["model_point"]
     verdict = readback(
-        {
-            "action": "focus_and_input_text",
-            "text": case["payload"],
-            "target_box": case["box"],
-            "clear_before_input": case["mode"] == "replace",
-        },
+        item,
         (FIXTURES / case["frame"]).read_bytes(),
         ocr=reader,
     )
@@ -57,6 +61,8 @@ def test_the_verdict_on_a_recorded_device_frame(case, reader):
     assert verdict.state == case["expected_state"], case["note"]
     assert verdict.after_text == case["expected_after_text"]
     assert verdict.expand_steps == case["expected_expand_steps"]
+    if case.get("reason_contains"):
+        assert case["reason_contains"] in verdict.reason, case["note"]
 
 
 def test_every_case_says_where_it_came_from():
