@@ -1,0 +1,212 @@
+<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ADR-022 真机验证计划</title>
+<style>
+:root{--ink:#0f172a;--muted:#64748b;--line:#e2e8f0;--bad:#c1121f;--badbg:#fef2f2;--ok:#15803d;--okbg:#f0fdf4;--warn:#b45309}
+*{box-sizing:border-box}
+body{margin:0;background:#f1f3f6;color:var(--ink);font:16px/1.7 -apple-system,"PingFang SC",sans-serif}
+.wrap{max-width:1080px;margin:0 auto;padding:30px 20px 70px}
+h1{font-size:25px;margin:0 0 6px}
+.sub{color:var(--muted);font-size:13.5px}
+section{background:#fff;border:1px solid var(--line);border-radius:16px;padding:22px 26px;margin-top:20px}
+h2{font-size:20px;margin:0 0 12px;padding-bottom:8px;border-bottom:1px solid var(--line)}
+h3{font-size:16px;margin:16px 0 8px}
+table{width:100%;border-collapse:collapse;font-size:14px;margin:8px 0}
+th,td{border:1px solid var(--line);padding:7px 9px;text-align:left;vertical-align:top}
+th{background:#f8fafc}
+code{background:#eef2ff;border-radius:4px;padding:1px 5px;font-size:12.8px}
+pre{background:#0f172a;color:#e2e8f0;border-radius:10px;padding:12px 14px;overflow-x:auto;font-size:12.6px;line-height:1.55}
+pre code{background:none;padding:0;color:inherit}
+.diagram{background:#fbfcfe;border:1px solid var(--line);border-radius:12px;padding:10px 8px;margin:10px 0}
+.lead{background:var(--badbg);border-left:5px solid var(--bad);border-radius:10px;padding:13px 15px;font-size:15px}
+.ok{background:var(--okbg);border-left:5px solid var(--ok);border-radius:10px;padding:13px 15px;font-size:15px}
+.warn{background:#fffbeb;border-left:5px solid var(--warn);border-radius:10px;padding:13px 15px;font-size:15px}
+footer{margin-top:20px;color:var(--muted);font-size:12.5px}
+</style></head><body><div class="wrap">
+
+<h1>ADR-022 真机验证计划</h1>
+<div class="sub">ADR-022 rev 3（Accepted）· PR-1…PR-5 已实现 · 四个开关默认全关 · 2026-12-03</div>
+
+<section>
+<h2>0 · 一句话</h2>
+<div class="ok">分四批验证，<b>每次只开一个开关</b>：先离线（不需要手机）→ 再短真机逐例 → 再指标计算与决策 → 最后长跑加压。
+任何一批不达判据就停在那一批，按 §7 回滚对应开关，不进入下一批。</div>
+</section>
+
+<section>
+<h2>1 · 流程</h2>
+<div class="diagram">
+<svg viewBox="0 0 1020 300" width="100%" height="300" font-family="-apple-system,PingFang SC,sans-serif" font-size="13">
+ <defs><marker id="a" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L0,6 L8,3 z" fill="#475569"/></marker></defs>
+ <rect x="20" y="40" width="200" height="64" rx="10" fill="#eef2ff" stroke="#6366f1"/>
+ <text x="120" y="66" text-anchor="middle">批次 A · 离线</text>
+ <text x="120" y="86" text-anchor="middle" font-size="11.5" fill="#4f46e5">单测 + 8 条真机裁剪用例</text>
+ <line x1="220" y1="72" x2="258" y2="72" stroke="#475569" marker-end="url(#a)"/>
+
+ <rect x="260" y="40" width="200" height="64" rx="10" fill="#f0fdf4" stroke="#15803d"/>
+ <text x="360" y="66" text-anchor="middle" fill="#14532d">批次 B · 短真机</text>
+ <text x="360" y="86" text-anchor="middle" font-size="11.5" fill="#15803d">S1–S9 每例一次</text>
+ <line x1="460" y1="72" x2="498" y2="72" stroke="#475569" marker-end="url(#a)"/>
+
+ <rect x="500" y="40" width="210" height="64" rx="10" fill="#fffbeb" stroke="#f59e0b"/>
+ <text x="605" y="66" text-anchor="middle">批次 C · 指标</text>
+ <text x="605" y="86" text-anchor="middle" font-size="11.5" fill="#b45309">4 个硬指标 + 抽检</text>
+ <line x1="710" y1="72" x2="748" y2="72" stroke="#475569" marker-end="url(#a)"/>
+
+ <polygon points="820,36 900,72 820,108 740,72" fill="#fff7ed" stroke="#f59e0b"/>
+ <text x="820" y="68" text-anchor="middle">达判据?</text>
+ <text x="820" y="86" text-anchor="middle" font-size="11.5" fill="#b45309">见 §6</text>
+
+ <path d="M820,108 V150" stroke="#c1121f" stroke-width="2" marker-end="url(#a)"/>
+ <text x="830" y="132" fill="#c1121f" font-size="12">否</text>
+ <rect x="690" y="152" width="260" height="46" rx="10" fill="#fef2f2" stroke="#c1121f"/>
+ <text x="820" y="180" text-anchor="middle" fill="#991b1b" font-size="12.5">停在该批 · 按 §7 回滚开关 · 出复盘</text>
+
+ <path d="M900,72 H948" stroke="#15803d" stroke-width="2" marker-end="url(#a)"/>
+ <text x="924" y="64" fill="#15803d" font-size="12">是</text>
+ <rect x="906" y="90" width="104" height="46" rx="10" fill="#f0fdf4" stroke="#15803d"/>
+ <text x="958" y="118" text-anchor="middle" font-size="12" fill="#14532d">批次 D · 长跑</text>
+
+ <rect x="20" y="150" width="640" height="120" rx="10" fill="#f8fafc" stroke="#cbd5e1" stroke-dasharray="5 4"/>
+ <text x="36" y="174" font-size="12.5" fill="#334155">每批都做的三件事</text>
+ <text x="36" y="198" font-size="12">① 记录会话 id 与开关组合（写进验证记录表）</text>
+ <text x="36" y="220" font-size="12">② 归档证据：<tspan font-family="monospace">readback.frame</tspan> 必须能在 traces/images 找到</text>
+ <text x="36" y="242" font-size="12">③ 不通过就回滚单个开关，不连带回滚其他开关</text>
+</svg>
+</div>
+</section>
+
+<section>
+<h2>2 · 机台前置自检（未通过前不要往下走）</h2>
+<table>
+<thead><tr><th style="width:120px">检查</th><th style="width:330px">命令</th><th>通过判据</th></tr></thead>
+<tbody>
+<tr><td>串口/HID</td><td><code>ls /dev/cu.usbmodem*</code> 后 <code>python ~/.dsh/skills/writing-run-retrospectives/tools/ios_hid_preflight.py --port … --expect-mode ios</code></td><td><code>RESULT: PASS</code>，<code>mounted=1 suspended=0 mouse=1 keyboard=1</code></td></tr>
+<tr><td>采集卡</td><td><code>uv run artemis ios-smoke --no-tap --json</code></td><td>各阶段 PASS，帧尺寸 448×973（或换机后的实际尺寸）</td></tr>
+<tr><td>Grounding 服务</td><td><code>curl -s http://127.0.0.1:7862/health</code></td><td><code>{"ok": true}</code></td></tr>
+<tr><td>模型接口</td><td>一次最小 run（见 S1）</td><td>Planner 有响应，不卡在首个动作前</td></tr>
+<tr><td>录像（形态 B 前置）</td><td>跑完 S1 后查 <code>video_analyzer</code> 是否能取到片段</td><td>能取到 → 形态 B 可用；取不到 → 只验形态 A</td></tr>
+</tbody></table>
+</section>
+
+<section>
+<h2>3 · 批次 A：离线（不需要手机，现在就能做）</h2>
+<table>
+<thead><tr><th style="width:70px">#</th><th style="width:300px">项</th><th>判据</th></tr></thead>
+<tbody>
+<tr><td>A1</td><td><code>uv run pytest tests/unit -q</code></td><td>4507 passed / 9 skipped；0 failed</td></tr>
+<tr><td>A2</td><td><code>uv run ruff check</code></td><td>All checks passed</td></tr>
+<tr><td>A3</td><td><code>uv run python tools/readback_cases.py --check</code></td><td>8/8 cases hold（含 P1 搜索按钮、P3 结果标题两条必须 unknown）</td></tr>
+<tr><td>A4</td><td>反向自证（手工）</td><td>临时关掉 gate / 停止判定 / 分段，对应用例分别变红，恢复即绿</td></tr>
+</tbody></table>
+<div class="warn">批次 A 已经在本机通过（A1–A3），A4 在开发过程中逐项做过。这里保留是为了真机改动后重跑。</div>
+</section>
+
+<section>
+<h2>4 · 批次 B：短真机用例（每个用例一次，逐条记录）</h2>
+<p>统一命令模板（iOS）：</p>
+<pre><code>export ARTEMIS_ESP32_PORT=/dev/cu.usbmodemXXXX
+export ARTEMIS_LOCATE_URL=http://127.0.0.1:7862
+uv run artemis run --platform ios --profile pro --test-name "v-adr022-S&lt;n&gt;" "&lt;goal&gt;"</code></pre>
+<table>
+<thead><tr><th style="width:52px">#</th><th style="width:230px">场景 / goal</th><th style="width:130px">开关</th><th>期望（记录里能看到什么）</th></tr></thead>
+<tbody>
+<tr><td>S1</td><td>京东搜索框 <b>replace</b> 英文 <code>AirPods Pro 2</code></td><td>全关</td><td><code>readback.state=verified</code>、<code>control_decision=continue</code>、<code>status=dispatched</code>；与 2026-12-02 的第 3 条一致</td></tr>
+<tr><td>S2</td><td>同字段 <b>append</b> 英文（先有 <code>AirPods</code>，再追加 <code> Pro</code>）</td><td>全关</td><td>append 语义：<code>endswith</code> 命中 → verified；<b>记录 before 帧内容</b>用于 D7 增量核对</td></tr>
+<tr><td>S3</td><td>中文 goal（<code>蓝牙耳机</code>），输入法处于拼音</td><td>全关</td><td><code>unknown</code>（组合态）、<code>control_decision=stop_and_review</code>；<b>不得 verified</b></td></tr>
+<tr><td>S4</td><td>先点结果标题再输入（制造错框）</td><td>全关</td><td><code>unknown</code> + 原因含 <code>not trustworthy</code>（gate 命中）</td></tr>
+<tr><td>S5</td><td>清空字段后不输入（空字段）</td><td>全关</td><td><code>not_verified</code>（payload 非空、字段为空）→ <code>stop_and_review</code></td></tr>
+<tr><td>S6</td><td>长 payload（&gt;40 字符，含空格）</td><td>全关</td><td>verified 或 unknown；<b>不得因为截断而 verified</b>（对照 payload 全长比对）</td></tr>
+<tr><td>S7</td><td>输入后立刻触发下一条动作（观察 settle 竞态）</td><td>全关</td><td><code>frame_source=capture</code>、帧龄 ≈0；不出现"空字段"式 unknown</td></tr>
+<tr><td>S8</td><td>已聚焦字段再点一次（no_effect 软放行路径）</td><td>全关</td><td>软放行仍生效（不阻断），回读照常判定</td></tr>
+<tr><td>S9</td><td>一个 chunk 里含输入（验证 PR-4 分段）</td><td><code>ARTEMIS_INPUT_BARRIER=1</code></td><td>日志显示输入单独执行、<b>过了前置门</b>；<code>Skipped</code> 标记措辞正确</td></tr>
+</tbody></table>
+<div class="lead">S3 / S4 / S5 是<b>负向对照</b>：它们必须判成 <code>not_verified</code> / <code>unknown</code>。如果其中任何一条被判 <code>verified</code>，批次 B 直接失败，与后续指标无关。</div>
+</section>
+
+<section>
+<h2>5 · 批次 C：指标与证据（跑完 S1–S9 后计算）</h2>
+<h3>5.1 四个硬指标（ADR-022 §8）</h3>
+<table>
+<thead><tr><th style="width:250px">指标</th><th>怎么算</th><th style="width:110px">门槛</th></tr></thead>
+<tbody>
+<tr><td><code>wrong_field_input_count</code></td><td>回读 <code>verified</code> 的记录里，用归档帧 + 同一框重跑 OCR，与 payload 不等，且人工看图确认字段里不是 payload</td><td><b>0</b></td></tr>
+<tr><td><code>wrong_field_clear_count</code></td><td>replace 目标：回读 <code>verified</code> 但换帧后发现旧文本仍在（抽检归档帧的左半段）</td><td><b>0</b></td></tr>
+<tr><td><code>duplicate_input_count</code></td><td>同一字段、同一 payload 连续两次注入且中间没有 <code>clear_before_input</code></td><td><b>0</b></td></tr>
+<tr><td><code>p1_p3_regression</code></td><td>批次 A 的 8 条用例 + 本批 S3/S4 不得出现 authoritative <code>verified</code></td><td><b>0 例</b></td></tr>
+</tbody></table>
+<h3>5.2 分布与观察指标（不设硬门槛，但要看）</h3>
+<pre><code>-- 每条输入的回读分布
+SELECT json_extract(payload,'$.readback.state') AS state,
+       json_extract(payload,'$.readback.authority') AS authority,
+       json_extract(payload,'$.readback.control_decision') AS control,
+       COUNT(*) FROM traces
+ WHERE type='action' AND json_extract(payload,'$.readback.state') IS NOT NULL
+ GROUP BY 1,2,3 ORDER BY 4 DESC;
+
+-- burst 中止原因（应能区分 readback* 与前台切换）
+SELECT json_extract(payload,'$.burst_aborted') AS reason, COUNT(*) FROM traces
+ WHERE type='action' AND reason IS NOT NULL GROUP BY 1 ORDER BY 2 DESC;
+
+-- verification incident 数量与理由样本
+SELECT COUNT(*) FROM traces WHERE type='action' AND json_extract(payload,'$.readback.state')='not_verified';</code></pre>
+<table>
+<thead><tr><th style="width:230px">观察项</th><th>期望</th></tr></thead>
+<tbody>
+<tr><td><code>readback.frame</code> 是否存在</td><td>S1–S9 每条输入都有，且文件在 <code>traces/images/</code>（可离线重放）</td></tr>
+<tr><td>escalation 形态 A</td><td>Operator 下一轮能看到 <code>[Readback]</code> 行；<b>不出现重复注入</b></td></tr>
+<tr><td>escalation 形态 B（若录像可用）</td><td><code>readback.escalation.observes</code> 有内容且 ≤200 字；无重输/清空动作</td></tr>
+<tr><td>verification incident 措辞</td><td>能区分"设备接受了输入"与"字段内容不对"，不出现 <code>exec_error</code></td></tr>
+</tbody></table>
+</section>
+
+<section>
+<h2>6 · 开关开启顺序与每步判据</h2>
+<table>
+<thead><tr><th style="width:52px">序</th><th style="width:250px">开关</th><th>开启前必须看到</th><th style="width:170px">开启后回归</th></tr></thead>
+<tbody>
+<tr><td>1</td><td><code>ARTEMIS_READBACK_VERDICT_STATE=1</code></td><td>批次 B 全绿；<code>action_state</code> 只在 <code>grounding_box</code> 下抬到 <code>observed_effect</code></td><td>S1–S9 重跑 3 条：不得出现 <code>verified_success</code>（iOS 无 UI Tree）</td></tr>
+<tr><td>2</td><td><code>ARTEMIS_INPUT_BARRIER=1</code></td><td>批次 B 的 S9 通过</td><td>同一任务步数增幅 ≤15%；前置门拒绝率不上升</td></tr>
+<tr><td>3</td><td><code>ARTEMIS_READBACK_CONTROL=1</code></td><td>S3/S4/S5 都能停；S1/S2 不停</td><td>任务成功率不下降；<code>duplicate_input_count=0</code></td></tr>
+<tr><td>4</td><td><code>ARTEMIS_READBACK_ESCALATION=1</code></td><td>录像可用（§2 末行）</td><td>超时率 &lt;20%；<code>observes</code> 有效；无重输</td></tr>
+</tbody></table>
+<div class="warn">一次只开一个。每开一个跑 3 条任务（S1 + S3 + 一个真实目标），把结果写进验证记录，再决定下一个。</div>
+</section>
+
+<section>
+<h2>7 · 回滚判据</h2>
+<table>
+<thead><tr><th style="width:200px">现象</th><th>动作</th></tr></thead>
+<tbody>
+<tr><td>任何错误 <code>verified</code>（<code>wrong_field_input_count&gt;0</code>）</td><td>立刻关 <code>READBACK_CONTROL</code> 与 <code>VERDICT_STATE</code>，保留记录，出视觉复盘（AGENTS §7）</td></tr>
+<tr><td>正确输入被停（假阴性导致的 <code>stop_and_review</code>）</td><td>关 <code>READBACK_CONTROL</code>；把该帧+框加进 <code>tests/fixtures/readback</code> 再修规则</td></tr>
+<tr><td>步数增幅 &gt;15% 或任务成功率下降</td><td>关 <code>INPUT_BARRIER</code>（先回退分段，再谈别的）</td></tr>
+<tr><td>超时率高 / 录像不可用</td><td>关 <code>ESCALATION</code>，只用形态 A</td></tr>
+</tbody></table>
+</section>
+
+<section>
+<h2>8 · 批次 D：长跑（可选，稳定性）</h2>
+<table>
+<thead><tr><th style="width:180px">项</th><th>内容</th></tr></thead>
+<tbody>
+<tr><td>HID 稳定性</td><td><code>uv run python tools/tap_center_stress.py --count 100 --yes</code> 先热身，再 <code>--count 10000 --yes</code>（≈3h20m，20000 次点击）；看 amove/aclick ack p95 是否随时间上升、是否出现 <code>mounted=0</code> 重连</td></tr>
+<tr><td>App 稳定性</td><td>同一 goal 连续跑 5 次，比较步数与失败数；只记录不设门槛</td></tr>
+</tbody></table>
+<div class="warn">长跑会反复点屏幕正中，先把手机放在主屏幕；跑之前确认没有会扣费/发送的界面。</div>
+</section>
+
+<section>
+<h2>9 · 需要你确认的两点</h2>
+<table>
+<thead><tr><th style="width:52px">#</th><th>问题</th><th style="width:330px">我的建议</th></tr></thead>
+<tbody>
+<tr><td>Q1</td><td>批次 B 的 S1–S9 是否都由你手工跑？（每例约 3–5 分钟）</td><td>是。跑完把会话名给我，我做批次 C 的指标计算与抽检</td></tr>
+<tr><td>Q2</td><td>是否要我现在就写批次 C 的汇总脚本（一条命令输出四个硬指标 + 分布表）？</td><td>要。它不依赖机台，可以现在做完并自测</td></tr>
+</tbody></table>
+</section>
+
+<footer>依据：<code>docs/adr/ADR-022-readback-escalation.md</code>（rev 3，Accepted）、<code>docs/SHOWCASE_RESULT_20261203-1.md</code>（审计 P0-1/2/3）、
+<code>docs/plan-20261202-input-readback-v1.html</code> §12–13（7 条真机记录 + 8 条回归用例）。
+未验证：本计划本身未经真机执行；S3/S4/S5 的构造方式可能随 App 改版失效，需要现场微调。</footer>
+</div></body></html>
