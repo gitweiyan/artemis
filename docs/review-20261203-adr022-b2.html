@@ -1,0 +1,187 @@
+<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ADR-022 修订 B′ · 评审稿</title>
+<style>
+:root{--ink:#0f172a;--muted:#64748b;--line:#e2e8f0;--bad:#c1121f;--badbg:#fef2f2;--ok:#15803d;--okbg:#f0fdf4;--warn:#b45309}
+*{box-sizing:border-box}
+body{margin:0;background:#f1f3f6;color:var(--ink);font:16px/1.7 -apple-system,"PingFang SC",sans-serif}
+.wrap{max-width:1080px;margin:0 auto;padding:30px 20px 70px}
+h1{font-size:25px;margin:0 0 6px}
+.sub{color:var(--muted);font-size:13.5px}
+section{background:#fff;border:1px solid var(--line);border-radius:16px;padding:22px 26px;margin-top:20px}
+h2{font-size:20px;margin:0 0 12px;padding-bottom:8px;border-bottom:1px solid var(--line)}
+h3{font-size:16px;margin:16px 0 8px}
+table{width:100%;border-collapse:collapse;font-size:14px;margin:8px 0}
+th,td{border:1px solid var(--line);padding:7px 9px;text-align:left;vertical-align:top}
+th{background:#f8fafc}
+code{background:#eef2ff;border-radius:4px;padding:1px 5px;font-size:12.8px}
+pre{background:#0f172a;color:#e2e8f0;border-radius:10px;padding:14px 16px;overflow-x:auto;font-size:12.8px;line-height:1.6}
+pre code{background:none;padding:0;color:inherit}
+.diagram{background:#fbfcfe;border:1px solid var(--line);border-radius:12px;padding:10px 8px;margin:10px 0}
+.lead{background:var(--badbg);border-left:5px solid var(--bad);border-radius:10px;padding:13px 15px;font-size:15px}
+.ok{background:var(--okbg);border-left:5px solid var(--ok);border-radius:10px;padding:13px 15px;font-size:15px}
+.warn{background:#fffbeb;border-left:5px solid var(--warn);border-radius:10px;padding:13px 15px;font-size:15px}
+footer{margin-top:20px;color:var(--muted);font-size:12.5px}
+</style></head><body><div class="wrap">
+
+<h1>ADR-022 修订 B′ · 评审稿</h1>
+<div class="sub">2026-12-03 · 待评审，未改 ADR、未改代码 · 参照：<code>docs/adr/ADR-022-readback-escalation.md</code>、<code>docs/plan-20261203-vlm-escalation.html</code></div>
+
+<section>
+<h2>0 · 一句话</h2>
+<div class="ok">回读结论<b>先当证据喂给已有的 Planner / Checker</b>（零额外调用），只有"没有人会在中途审它"时才调用 VLM 升级。Pro + <code>checkpoints</code> 配置下升级调用降为 <b>0</b>，Pro + <code>final</code>/<code>off</code> 与 Flash 才用得到。</div>
+</section>
+
+<section>
+<h2>1 · 为什么原来的 ADR-022 有冗余</h2>
+<table>
+<thead><tr><th style="width:130px">角色</th><th style="width:250px">它实际做什么（代码锚点）</th><th>它做不到的</th></tr></thead>
+<tbody>
+<tr><td><b>Validator</b></td><td>执行 Operator 决策、跑前置门、失败时本地修复（<code>agents/validator/validator.py:67</code> 的 docstring 自述）。字段断言只写 <code>assertions_shadow</code>，<b>inert</b></td><td>不判"字段内容对不对"</td></tr>
+<tr><td><b>Checker</b></td><td>审 subgoal 的 <code>on_complete</code> 检查项，产出 <code>CheckReport</code> 反馈 Planner（<code>checker.py:679</code>）。docstring 明确：<b>no live-screen access</b>，只用锚定历史</td><td>不看实时屏幕 → 拿不到"动作后这一帧"；粒度是 goal 级，不是字段级</td></tr>
+<tr><td><b>回读（已有）</b></td><td>动作后判 <code>verified / not_verified / unknown</code>，写进 <code>type="action"</code> 的 trace</td><td>写完之后<b>两个 agent 都看不到它</b></td></tr>
+</tbody></table>
+<div class="lead"><b>关键事实：回读结论目前对 Planner 和 Checker 都是不可见的。</b><br>
+<code>build_interleaved_events()</code>（<code>data_engine/engine.py:171</code>）只保留 <code>llm_call</code>（operator 之下）与 <code>tool</code>/<code>agent</code> 类型的 trace；<code>action</code> 类型被丢弃。<code>friendly_step()</code>（<code>engine.py:341</code>）也不从 action trace 里提取任何东西。<br>
+所以现状是：<b>我们花了一周做的判定，写进了一个没人读的字段</b>。</div>
+</section>
+
+<section>
+<h2>2 · B′ 的流程</h2>
+<div class="diagram">
+<svg viewBox="0 0 1020 360" width="100%" height="360" font-family="-apple-system,PingFang SC,sans-serif" font-size="13">
+  <defs><marker id="a2" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L0,6 L8,3 z" fill="#475569"/></marker></defs>
+
+  <rect x="20" y="40" width="170" height="58" rx="10" fill="#eef2ff" stroke="#6366f1"/>
+  <text x="105" y="64" text-anchor="middle">输入动作完成</text>
+  <text x="105" y="82" text-anchor="middle" font-size="11.5" fill="#4f46e5">回读已判（三值）</text>
+  <line x1="190" y1="69" x2="230" y2="69" stroke="#475569" marker-end="url(#a2)"/>
+
+  <rect x="232" y="40" width="220" height="58" rx="10" fill="#f0fdf4" stroke="#15803d"/>
+  <text x="342" y="64" text-anchor="middle" fill="#14532d">证据投影（新）</text>
+  <text x="342" y="82" text-anchor="middle" font-size="11.5" fill="#15803d">写进 step 摘要 → Planner / Checker 可见</text>
+  <line x1="452" y1="69" x2="492" y2="69" stroke="#475569" marker-end="url(#a2)"/>
+
+  <polygon points="560,28 646,69 560,110 474,69" fill="#fffbeb" stroke="#f59e0b"/>
+  <text x="560" y="64" text-anchor="middle">有人会在中途审吗</text>
+  <text x="560" y="82" text-anchor="middle" font-size="11.5" fill="#b45309">midway_checks?</text>
+
+  <path d="M646,69 H700" stroke="#15803d" stroke-width="2" marker-end="url(#a2)"/>
+  <text x="672" y="61" text-anchor="middle" fill="#15803d" font-size="12">会</text>
+  <rect x="702" y="40" width="296" height="58" rx="10" fill="#f0fdf4" stroke="#15803d"/>
+  <text x="850" y="64" text-anchor="middle" fill="#14532d">不调 VLM（0 次额外调用）</text>
+  <text x="850" y="82" text-anchor="middle" font-size="11.5" fill="#15803d">例外：同 step 第 2 次未通过 → 升级</text>
+
+  <path d="M560,110 V152" stroke="#b45309" stroke-width="2" marker-end="url(#a2)"/>
+  <text x="570" y="134" fill="#b45309" font-size="12">不会（final / off / Flash）</text>
+  <rect x="440" y="154" width="240" height="52" rx="10" fill="#fff7ed" stroke="#f59e0b"/>
+  <text x="560" y="176" text-anchor="middle">VLM 升级（一次，3 s）</text>
+  <text x="560" y="194" text-anchor="middle" font-size="11.5" fill="#b45309">契约照 ADR-022 §4.2–4.5</text>
+
+  <path d="M560,206 V246" stroke="#475569" marker-end="url(#a2)"/>
+  <rect x="360" y="248" width="400" height="50" rx="10" fill="#f8fafc" stroke="#94a3b8"/>
+  <text x="560" y="278" text-anchor="middle">next ∈ {continue, observe_only, retype, clear_and_retype, abort}</text>
+
+  <path d="M560,298 V326" stroke="#475569" marker-end="url(#a2)"/>
+  <rect x="330" y="326" width="460" height="30" rx="8" fill="#f0fdf4" stroke="#15803d"/>
+  <text x="560" y="346" text-anchor="middle" font-size="12" fill="#14532d">动作 success / receipt 仍不变 —— 由下一轮观测判定</text>
+</svg>
+</div>
+</section>
+
+<section>
+<h2>3 · 修改点（三处，都是小改）</h2>
+<table>
+<thead><tr><th style="width:70px">#</th><th style="width:250px">位置</th><th>改什么</th></tr></thead>
+<tbody>
+<tr><td>M1</td><td><code>data_engine/engine.py</code><br><code>friendly_step()</code>（:341）</td>
+<td>为该 step 的输入动作补一个 <code>readback</code> 摘要字段（从 <code>type="action"</code> 的 trace 里取最近一条带 <code>readback</code> 的）：
+<pre><code>"readback": {"state": "unknown",
+  "reason": "input still being composed",
+  "payload": "lanyaerji",
+  "frame": "9a3cf5cd…",
+  "expand_steps": 0}</code></pre>
+没有输入动作的 step 不带该字段（不改变现有形状）。</td></tr>
+<tr><td>M2</td><td><code>utils/task_tree.py</code><br>步骤渲染（<code>_render_step_detailed</code> 一带，:705）</td>
+<td>有 <code>readback</code> 时多渲染一行：<br><code>[Readback]: unknown — input still being composed</code><br>
+Planner 与 Checker 共用这个渲染器（<code>build_history_for</code> → <code>build_plan_and_history</code>），所以两侧同时获得。</td></tr>
+<tr><td>M3</td><td><code>agents/validator/execution_loop.py</code><br><code>_input_readback()</code></td>
+<td>算出判定后，按 §2 的判据决定是否升级：<code>midway_checks_enabled(node.ctx)</code> 为假、或同 step 第 2 次未通过、或 <code>=force</code> 才调用。判据用一个纯函数 <code>should_escalate(...)</code> 包起来，便于单测。</td></tr>
+</tbody></table>
+<div class="warn"><b>不做的事</b>：不把整条 action trace 塞进 <code>interleaved_events</code>（会让所有 agent 的 prompt 都变长、行为面变大）。只投影这一行摘要。</div>
+</section>
+
+<section>
+<h2>4 · 触发矩阵（改前 vs 改后）</h2>
+<table>
+<thead><tr><th style="width:200px">场景</th><th style="width:190px">ADR-022 原案</th><th>B′</th></tr></thead>
+<tbody>
+<tr><td>Pro + <code>checkpoints</code>（中途审计）</td><td>每次失败输入 → 1 次 VLM</td><td><b>0 次</b>（投影给 Checker）；同 step 第 2 次仍未过才 1 次</td></tr>
+<tr><td>Pro + <code>strict</code></td><td>同上</td><td>同上</td></tr>
+<tr><td>Pro + <code>final</code>（<b>当前默认</b>）</td><td>每次失败输入 → 1 次</td><td>1 次（确实没人中途看）</td></tr>
+<tr><td>Pro + <code>off</code></td><td>每次失败输入 → 1 次</td><td>1 次（同上，且价值最大：没有 Checker 兜底）</td></tr>
+<tr><td>Flash</td><td>每次失败输入 → 1 次</td><td>1 次</td></tr>
+<tr><td><code>verified</code> 的任何配置</td><td>0 次</td><td>0 次（不变）</td></tr>
+</tbody></table>
+<p>M3 那种 81 步、23 次输入、4 次失败的长任务：原案约 4 次调用，B′ 在默认 <code>final</code> 下仍是 4 次，但在 <code>checkpoints</code> 下是 <b>0–1 次</b>。</p>
+</section>
+
+<section>
+<h2>5 · ADR-022 的具体改法（可直接落盘的文本）</h2>
+<h3>5.1 替换 §4.1 触发面</h3>
+<pre><code>### 4.1 触发面（B′：先投影，后升级）
+
+1. 每个输入动作的 `readback` 一律进 step 摘要，随 `friendly_step()` 进入
+   Planner 与 Checker 的上下文（见 §4.7）。这一步不产生任何额外调用。
+2. 升级调用只在下列情况发生（仍需满足 §4.2–4.5 的输入/输出/预算约束）：
+   a. 当前 run **没有中途审计**（`midway_checks_enabled(ctx)` 为假）——
+      没有人会在 subgoal 边界读这条证据；
+   b. 同一 payload 在同一 step 内**第 2 次**仍未通过；
+   c. `ARTEMIS_READBACK_ESCALATION=force`（调试或 Flash 场景）。
+3. `verified` 永不升级；`ARTEMIS_INPUT_READBACK=0` 时整条链不运行。</code></pre>
+
+<h3>5.2 新增 §4.7 证据投影</h3>
+<pre><code>### 4.7 证据投影（不新增调用）
+
+- `DataEngine.friendly_step()` 为带输入动作的 step 补 `readback` 摘要：
+  `{state, reason, payload, frame, expand_steps}`；无输入动作则不带该字段。
+- 步骤渲染（`utils/task_tree.py`）在有该字段时多输出一行：
+  `[Readback]: <state> — <reason>`。Planner 与 Checker 共用此渲染器。
+- 归档帧（`readback.frame`）属于 Checker 允许的"锚定证据"：动作后、带哈希、
+  可离线复查，不违反 `run_checkpoint_check` 的"不看实时屏幕"约束。</code></pre>
+
+<h3>5.3 §4.6 指标追加</h3>
+<pre><code>另加：`projected_readback_rate`（有多少 step 的摘要带 readback）、
+     `escalation_skipped_by_midway_checks`（因中途审计存在而跳过的次数）。</code></pre>
+</section>
+
+<section>
+<h2>6 · 影响面与测试</h2>
+<table>
+<thead><tr><th style="width:200px">项</th><th>内容</th></tr></thead>
+<tbody>
+<tr><td>公共 Port/DTO</td><td>无新增。`friendly_step()` 返回的 dict 多一个可选键（向后兼容）</td></tr>
+<tr><td>Prompt 体积</td><td>每个带输入的 step +1 行（约 20–25 tokens）。M3 量级（23 次输入）≈ 600 tokens/run</td></tr>
+<tr><td>单测</td><td>①`friendly_step` 有输入时带 readback、无输入时不带；②渲染行出现在 planner/checker 历史里；③`should_escalate`：checkpoints→False、final→True、第 2 次→True、verified→False、force→True</td></tr>
+<tr><td>回归</td><td>6 条回读用例中 4 条 `verified` 必须<b>零升级调用</b>；现有 `test_*friendly_step*` / `task_tree` 渲染测试不得变红（新增行为只在有 readback 时出现）</td></tr>
+<tr><td>真机</td><td>Pro + `checkpoints` 跑 1 条含输入的任务，确认记录里 `escalation` 出现 0 次而 Checker 的历史里含 `[Readback]` 行</td></tr>
+</tbody></table>
+</section>
+
+<section>
+<h2>7 · 请你评审的三点</h2>
+<table>
+<thead><tr><th style="width:60px">#</th><th>问题</th><th style="width:340px">我的建议</th></tr></thead>
+<tbody>
+<tr><td>Q1</td><td>投影粒度：只投影最近一次输入的 readback，还是该 step 全部输入动作？</td><td><b>全部</b>（一个 step 通常只有 1 次输入；多次时全部列出更有诊断价值，上限 3 条）</td></tr>
+<tr><td>Q2</td><td><code>midway_checks_enabled</code> 为真时，第 2 次失败是否仍升级？</td><td><b>是</b>：同一个字段连打两次还不对，值得当场问一次，而不是等 subgoal 结束</td></tr>
+<tr><td>Q3</td><td>投影是否也进 Operator 的上下文？</td><td><b>暂不</b>：Operator 只负责按 chunk 执行；让它看见自己的回读失败容易诱发"自作主张重试"</td></tr>
+</tbody></table>
+</section>
+
+<footer>证据：<code>agents/validator/validator.py:67</code>（Validator 自述）、<code>agents/checker/checker.py:679</code>（no live-screen access）、
+<code>data_engine/engine.py:171</code>（interleaved events 类型白名单）、<code>engine.py:341</code>（friendly_step）、
+<code>utils/task_tree.py:705</code>（步骤渲染）、<code>graph/checkpoints.py:83</code>（midway_checks_enabled）、
+<code>agents/planner/planner.py:161</code>（Planner 历史来源）。<br>
+未验证：投影后 Planner/Checker 的实际行为变化（需真机 1 次 Pro + checkpoints 跑动）；本稿不含代码改动。</footer>
+</div></body></html>
