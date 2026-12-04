@@ -52,7 +52,13 @@ def test_a_cycle_is_two_clicks_one_gap_and_one_wait():
 def test_it_refuses_to_click_without_yes(capsys):
     module = _load()
 
-    exit_code = module.main(["--port", "/dev/null", "--count", "10"])
+    exit_code = module.main(
+        [
+            "--port", "/dev/null", "--count", "10",
+            "--x", "500", "--y", "500", "--gap-min", "0.1", "--gap-max", "0.3",
+            "--wait", "1",
+        ]
+    )
 
     out = capsys.readouterr().out
     assert exit_code == 0
@@ -63,7 +69,12 @@ def test_it_refuses_to_click_without_yes(capsys):
 def test_a_dry_run_needs_no_device_and_says_how_long_it_takes(capsys):
     module = _load()
 
-    exit_code = module.main(["--port", "/dev/null", "--dry-run", "--seed", "1"])
+    exit_code = module.main(
+        [
+            "--port", "/dev/null", "--dry-run", "--seed", "1",
+            "--gap-min", "0.1", "--gap-max", "0.3", "--wait", "1",
+        ]
+    )
 
     out = capsys.readouterr().out
     assert exit_code == 0
@@ -71,6 +82,29 @@ def test_a_dry_run_needs_no_device_and_says_how_long_it_takes(capsys):
     assert "20000 clicks" in out
     assert "200.0 min" in out, "10000 cycles at 1.2 s"
     assert "First click gaps would be" in out
+
+
+def test_a_double_cycle_plans_one_firmware_adclick(capsys):
+    module = _load()
+
+    exit_code = module.main(
+        ["--port", "/dev/null", "--dry-run", "--count", "5",
+         "--double", "--hold-ms", "80", "--gap-ms", "60", "--wait", "1"]
+    )
+
+    out = capsys.readouterr().out
+    assert exit_code == 0
+    assert "adclick 80 60" in out, "the plan names the firmware double-click"
+    assert "--gap-min/--gap-max are ignored in --double mode" in out
+
+
+def test_double_click_timings_are_validated_against_the_firmware_ranges():
+    module = _load()
+
+    with pytest.raises(SystemExit):
+        module.main(["--port", "/dev/null", "--double", "--hold-ms", "5", "--dry-run"])
+    with pytest.raises(SystemExit):
+        module.main(["--port", "/dev/null", "--double", "--gap-ms", "5000", "--dry-run"])
 
 
 def test_pointer_coordinates_are_validated_against_the_firmware_frame():

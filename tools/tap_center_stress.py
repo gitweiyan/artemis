@@ -24,6 +24,11 @@ One cycle is exactly the firmware conversation, with no gesture abstraction in b
     <1 s>
     ... repeat
 
+With ``--double`` each cycle is one firmware ``adclick`` (ADR-023) instead: the pair's
+press/release/gap runs inside the firmware, so press-to-press is hold+gap (~200 ms)
+instead of ~430-480 ms of UART round-trips that iOS reads as two single clicks.
+``--hold-ms``/``--gap-ms`` tune that tempo (20..1000 / 20..2000).
+
 It is deliberately dumb — same point, same pair of clicks — so that anything drifting shows up in
 the summary (rising ack latency, a dropped line, a `mounted=0` reconnect) instead of hiding inside
 a task that only half worked.
@@ -65,21 +70,30 @@ def _percentile(values: list[float], fraction: float) -> float:
 
 
 def _cycle_seconds(args: argparse.Namespace) -> float:
-    """Mean wall time of one cycle: two clicks, one gap, one wait."""
+    """Mean wall time of one two-``aclick`` cycle: two clicks, one gap, one wait."""
 
     return (args.gap_min + args.gap_max) / 2 + args.wait
 
 
 def _plan(args: argparse.Namespace) -> None:
-    per_cycle = _cycle_seconds(args)
+    if args.double:
+        cycle = (f"amove {args.x} {args.y} -> adclick {args.hold_ms} {args.gap_ms} "
+                 f"(firmware double-click) -> wait {args.wait:.2f}s")
+        per_cycle = args.wait
+    else:
+        cycle = (f"amove {args.x} {args.y} -> aclick -> "
+                 f"{args.gap_min:.2f}-{args.gap_max:.2f}s -> aclick -> wait {args.wait:.2f}s")
+        per_cycle = _cycle_seconds(args)
     total = args.count * per_cycle
     print("Plan")
     print(f"  port            {args.port}")
-    print(f"  cycle           amove {args.x} {args.y} -> aclick -> "
-          f"{args.gap_min:.2f}-{args.gap_max:.2f}s -> aclick -> wait {args.wait:.2f}s")
+    print(f"  cycle           {cycle}")
     print(f"  cycles          {args.count}  ({args.count * 2} clicks)")
     print(f"  expected time   {total / 60:.1f} min ({total:.0f}s) at the mean gap")
     print(f"  report every    {args.progress_every} cycles")
+    if args.double:
+        print("  note            --gap-min/--gap-max are ignored in --double mode "
+              "(the tempo is the firmware's hold+gap)")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -89,10 +103,17 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--port", default=os.environ.get(DEFAULT_PORT_ENV, ""), help="ESP32 serial port")
     parser.add_argument("--count", type=int, default=10000, help="cycles to run (default 10000)")
     parser.add_argument("--x", type=int, default=500, help="amove x, 0..1000 (default 500)")
-    parser.add_argument("--y", type=int, default=500, help="amove y, 0..1000 (default 500)")
-    parser.add_argument("--gap-min", type=float, default=0.1, help="shortest gap between the two clicks")
-    parser.add_argument("--gap-max", type=float, default=0.3, help="longest gap between the two clicks")
-    parser.add_argument("--wait", type=float, default=1.0, help="pause after the second click")
+    parser.add_argument("--y", type=int, default=400, help="amove y, 0..1000 (default 400)")
+    parser.add_argument("--gap-min", type=float, default=0.05, help="shortest gap between the two clicks")
+    parser.add_argument("--gap-max", type=float, default=0.08, help="longest gap between the two clicks")
+    parser.add_argument(
+        "--double",
+        action="store_true",
+        help="one firmware `adclick` per cycle instead of two `aclick` round-trips (ADR-023)",
+    )
+    parser.add_argument("--hold-ms", type=int, default=100, help="adclick press hold in ms (20..1000, default 100)")
+    parser.add_argument("--gap-ms", type=int, default=100, help="adclick inter-click gap in ms (20..2000, default 100)")
+    parser.add_argument("--wait", type=float, default=3, help="pause after the second click")
     parser.add_argument("--progress-every", type=int, default=100, help="report cadence in cycles")
     parser.add_argument("--seed", type=int, default=None, help="seed the gaps for a repeatable run")
     parser.add_argument("--dry-run", action="store_true", help="print the plan, open nothing")
@@ -111,6 +132,10 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--wait must not be negative")
     if not (0 <= args.x <= POINTER_FRAME and 0 <= args.y <= POINTER_FRAME):
         parser.error(f"--x/--y are firmware pointer coordinates, 0..{POINTER_FRAME}")
+    if args.double and not (20 <= args.hold_ms <= 1000):
+        parser.error("--hold-ms must be 20..1000")
+    if args.double and not (20 <= args.gap_ms <= 2000):
+        parser.error("--gap-ms must be 20..2000")
     if not args.port:
         parser.error(f"no port: pass --port or set {DEFAULT_PORT_ENV}")
 
@@ -143,11 +168,17 @@ def main(argv: list[str] | None = None) -> int:
             gap = rng.uniform(args.gap_min, args.gap_max)
             try:
                 move_latencies.append(control.mouse_move_abs(args.x, args.y))
-                click_latencies.append(control.mouse_click_abs())
-                clicks_done += 1
-                time.sleep(gap)
-                click_latencies.append(control.mouse_click_abs())
-                clicks_done += 1
+                if args.double:
+                    click_latencies.append(
+                        control.mouse_double_click_abs(args.hold_ms, args.gap_ms)
+                    )
+                    clicks_done += 2
+                else:
+                    click_latencies.append(control.mouse_click_abs())
+                    clicks_done += 1
+                    time.sleep(gap)
+                    click_latencies.append(control.mouse_click_abs())
+                    clicks_done += 1
             except Exception as error:  # noqa: BLE001 - a dead rig must be reported, not raised
                 failures += 1
                 print(f"  cycle {index} failed: {error!r}", flush=True)
