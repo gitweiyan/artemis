@@ -50,6 +50,22 @@ def test_absolute_move_clamps_to_the_firmware_normalized_grid():
     assert transport.writes == ["amove 0 1000"]
 
 
+def test_double_click_sends_one_adclick_with_hold_and_gap():
+    adapter, transport = _adapter()
+
+    adapter.double_click_abs(hold_ms=80, gap_ms=60)
+
+    assert transport.writes == ["adclick 80 60"]
+
+
+def test_double_click_defaults_to_the_firmware_tempo():
+    adapter, transport = _adapter()
+
+    adapter.double_click_abs()
+
+    assert transport.writes == ["adclick 100 100"]
+
+
 def test_keys_and_mouse_buttons_are_tracked_for_release():
     adapter, transport = _adapter()
 

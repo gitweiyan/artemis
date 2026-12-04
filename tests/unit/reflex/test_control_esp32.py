@@ -185,6 +185,31 @@ def test_mouse_buttons_are_separate_press_and_release(esp32):
     assert recorder.lines == ["mdown\n", "mup\n"]
 
 
+def test_double_click_is_one_firmware_adclick_command(esp32):
+    """The pair is pressed inside the firmware, not as two serialized aclick round-trips."""
+    control, recorder = esp32()
+    control.mouse_double_click_abs()
+    assert recorder.lines == ["adclick 100 100\n"]
+
+
+def test_double_click_passes_explicit_hold_and_gap(esp32):
+    control, recorder = esp32()
+    control.mouse_double_click_abs(hold_ms=80, gap_ms=60)
+    assert recorder.lines == ["adclick 80 60\n"]
+
+
+def test_double_click_rejects_timing_outside_the_firmware_range(esp32):
+    control, _ = esp32()
+    with pytest.raises(ValueError):
+        control.mouse_double_click_abs(hold_ms=10)
+    with pytest.raises(ValueError):
+        control.mouse_double_click_abs(hold_ms=5000)
+    with pytest.raises(ValueError):
+        control.mouse_double_click_abs(gap_ms=10)
+    with pytest.raises(ValueError):
+        control.mouse_double_click_abs(gap_ms=5000)
+
+
 def test_keyboard_and_mouse_go_through_the_same_lazy_port(esp32):
     """No writer seam open, only a gesture opens the port — a test never touches a device."""
     control, _ = esp32()

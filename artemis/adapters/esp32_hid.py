@@ -16,6 +16,12 @@ from typing import Any
 __all__ = ["Esp32HidAdapter"]
 
 _MAX_MOVE = 127
+#: Firmware ``adclick`` contract (ADR-023); kept in sync with ``cmd.c``. The pair is
+#: pressed inside the firmware so its tempo is not inflated by the UART round-trip.
+_DCLICK_HOLD_MS = 100
+_DCLICK_GAP_MS = 100
+_DCLICK_HOLD_RANGE = (20, 1000)
+_DCLICK_GAP_RANGE = (20, 2000)
 
 
 class Esp32HidAdapter:
@@ -56,6 +62,17 @@ class Esp32HidAdapter:
 
     def click_abs(self) -> None:
         self._send("aclick")
+
+    def double_click_abs(self, hold_ms: int = _DCLICK_HOLD_MS, gap_ms: int = _DCLICK_GAP_MS) -> None:
+        """Double-click at the absolute pointer's position (firmware ``adclick``, ADR-023)."""
+        hold_ms, gap_ms = int(hold_ms), int(gap_ms)
+        hold_min, hold_max = _DCLICK_HOLD_RANGE
+        gap_min, gap_max = _DCLICK_GAP_RANGE
+        if not hold_min <= hold_ms <= hold_max:
+            raise ValueError(f"adclick hold_ms must be {hold_min}..{hold_max}, got {hold_ms}")
+        if not gap_min <= gap_ms <= gap_max:
+            raise ValueError(f"adclick gap_ms must be {gap_min}..{gap_max}, got {gap_ms}")
+        self._send(f"adclick {hold_ms} {gap_ms}")
 
     def button_down(self) -> None:
         self._send("mdown")

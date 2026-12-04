@@ -149,6 +149,16 @@ ESP32_MAX_MOVE = 127
 #: cursor clamps at the top-left corner whatever the gain is.
 ESP32_HOME_SPAN = 2400
 
+#: Firmware ``adclick`` contract (ADR-023): press hold and inter-click gap, in ms.
+#: The pair is pressed inside the firmware so its tempo is not inflated by the UART
+#: round-trip — two ``aclick`` commands floor at ~430-480 ms press-to-press, which iOS
+#: reads as two single clicks. Defaults mirror ``cmd.c``; bounds mirror the firmware's
+#: ``usage`` line so the host rejects what the firmware would reject, before sending.
+ESP32_DCLICK_HOLD_MS = 100
+ESP32_DCLICK_GAP_MS = 100
+ESP32_DCLICK_HOLD_RANGE = (20, 1000)
+ESP32_DCLICK_GAP_RANGE = (20, 2000)
+
 #: When set, gestures go through the ESP32-S3 HID board on this serial port (its UART
 #: USB-C console) instead of the assisted paths. Unset keeps the previous choice.
 ENV_ESP32_PORT = "ARTEMIS_ESP32_PORT"
@@ -801,6 +811,34 @@ class Esp32HidControl(Control):
     def mouse_click_abs(self) -> float:
         """Click at the absolute pointer's current position (absolute report)."""
         return self._timed("aclick")
+
+    def mouse_double_click_abs(
+        self,
+        hold_ms: int = ESP32_DCLICK_HOLD_MS,
+        gap_ms: int = ESP32_DCLICK_GAP_MS,
+    ) -> float:
+        """Double-click at the absolute pointer's position (firmware ``adclick``, ADR-023).
+
+        The whole press/release pair runs inside the firmware: press, hold ``hold_ms``,
+        release, gap ``gap_ms``, press, hold, release. Press-to-press is ``hold + gap``
+        (~200 ms by default), inside the double-click window; two host-side ``aclick``
+        commands cannot get below ~470 ms because each click holds 240 ms in firmware
+        and the ack only returns once the click has completed.
+
+        Raises ``ValueError`` for timings the firmware would refuse (``usage:``).
+        """
+        hold_ms, gap_ms = int(hold_ms), int(gap_ms)
+        hold_min, hold_max = ESP32_DCLICK_HOLD_RANGE
+        gap_min, gap_max = ESP32_DCLICK_GAP_RANGE
+        if not hold_min <= hold_ms <= hold_max:
+            raise ValueError(
+                f"adclick hold_ms must be {hold_min}..{hold_max}, got {hold_ms}"
+            )
+        if not gap_min <= gap_ms <= gap_max:
+            raise ValueError(
+                f"adclick gap_ms must be {gap_min}..{gap_max}, got {gap_ms}"
+            )
+        return self._timed(f"adclick {hold_ms} {gap_ms}")
 
     def mouse_home(self) -> float:
         """Walk the pointer back to the top-left corner, paced by the ack channel.
