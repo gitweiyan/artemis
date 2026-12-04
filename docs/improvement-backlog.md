@@ -512,3 +512,19 @@ I5 与 §16 I10（不可达判定）是同一项；I3/I4/I6 是本轮新出现�
 - 现象：iOS 京东搜索页连续 4 次被像素预检拒绝，理由一致为"红点在搜索历史行上，不在搜索框里"；同一帧上按目标算的红点在搜索栏、按设备像素算的红点在历史行（图见 `reports/预检红点画错位置-20261130.html`）。
 - 根因：`precondition_pixel.py` 自 2026-09-28 首次导入起就没有帧/设备换算；`execution_loop` 传设备像素，`visualization.crop_and_annotate_target` 按帧尺寸裁剪。11-24 / 11-25 的 B3b 就已经各拒 4 / 5 次，只是当时没有图形证据（基线里那句"红点落在搜索历史区"就是它）。
 - 修复与验收：见 I8；真机 session `4091f5eb`（`accept-gate-space_PASS_2026-11-30T17-00-47`）6 步完成，答案"苹果蓝牙耳机 AirPods Pro 3（自营）¥1316.65"，`action_failed=2`（均为 `no_effect`，与预检无关）。
+
+## 20. 2026-12-03 复盘（ADR-022 真机验证）落地记录
+
+报告：`reports/复盘-20261203-ADR022真机验证.html` · 计划：`docs/plan-20261203-adr022-verification.html`
+
+| ID | 状态 | 方案摘要 | 证据 |
+|---|---|---|---|
+| I1 | 待决策 | 停车做成可观测（`readback.parked`）+ 截图前后各一次 `amove`，真机复跑确认 | — |
+| I2 | 待决策 | 扩边上限 2→4 步；框宽 / 帧宽 < 35% 直接 `unknown` | — |
+| I3 | 待决策 | 无框时用行投影求文字块范围（先做 `tools/row_projection.py` 实验） | — |
+| I4 | 待决策 | 记录线层 `wire_text`，中文 payload 用拼音形式比对；候选提交留给 Phase B | — |
+| I5 | 待决策 | burst 覆盖改为设备级脚本：真实 session 跑 `[focus_and_input_text, tap]` | — |
+| I6 | 待决策 | 修复后必须有"证据性运行"再宣称生效（报告只引用记录） | — |
+
+本轮已落地（不计入待决策，仅记录）：`f01245d` 停车首次实现（无效）、`d18f808` 改走 `control_for`、
+`tools/tap_center_stress.py`（HID 长跑脚本）、`docs/verification-20261203-adr022.html`（验证记录）。
