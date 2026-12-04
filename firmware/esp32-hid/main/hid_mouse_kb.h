@@ -20,6 +20,9 @@ bool hid_mouse_ready(void);
 bool hid_mouse_abs_ready(void);
 bool hid_mouse_abs_move(uint16_t x, uint16_t y);
 bool hid_mouse_abs_click(void);
+//: Absolute double-click (ADR-023): the whole press/release pair runs in firmware so
+//: the tempo is hold+gap (press to press), not two ~370 ms aclick round-trips over UART.
+bool hid_mouse_abs_double_click(uint32_t hold_ms, uint32_t gap_ms);
 
 //: Absolute mouse report payload (report ID is prepended by TinyUSB).
 #define HID_MOUSE_ABS_REPORT_LEN 6

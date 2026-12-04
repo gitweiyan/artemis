@@ -164,6 +164,9 @@ home               # 指针推到左上角（归零）
 move 10 0          # 指针相对移动 dx dy
 click              # 左键点击
 mdown / mup        # 按下 / 松开左键
+amove 500 400      # 绝对指针（归一化 0..1000，iOS 17+ 落点准确）
+aclick             # 在绝对指针位置单击
+adclick            # 在绝对指针位置双击（可选 adclick <hold_ms> <gap_ms>，默认 100 100）
 
 # 键盘
 key 40             # 按下并释放一个键（HID usage，十进制；40=Enter）
@@ -188,6 +191,9 @@ help
 | `move` | 鼠标相对移动 | `dx dy`（每轴 −10000..10000；固件自动拆成 ≤127 的报文） |
 | `click` | 鼠标左键点击 | — |
 | `mdown` / `mup` | 鼠标按下 / 松开 | — |
+| `amove` | 绝对指针移动 | `x y`（归一化 0..1000） |
+| `aclick` | 绝对指针位置单击 | — |
+| `adclick` | 绝对指针位置双击（按下/松开/间隔/按下/松开全在固件内完成，按下到按下 ≈ hold+gap） | `hold_ms gap_ms`（可选，默认 100/100，范围 20..1000 / 20..2000） |
 | `key` | 按下并释放一个键 | `usage`（十进制） |
 | `keymod` | 带修饰键的按键 | `modifier usage` |
 | `kdown` / `kup` | 按下 / 松开一个键 | `usage` |

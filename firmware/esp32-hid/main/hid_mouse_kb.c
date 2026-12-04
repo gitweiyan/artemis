@@ -244,6 +244,35 @@ bool hid_mouse_abs_click(void)
     return true;
 }
 
+bool hid_mouse_abs_double_click(uint32_t hold_ms, uint32_t gap_ms)
+{
+    if (!g_abs_mouse_position_valid) {
+        return false;  // a click without a known absolute position would land at 0,0
+    }
+    // Same settle as aclick before the first press. The pair then runs entirely inside
+    // the firmware: press-to-press is hold+gap (~200 ms by default), inside the
+    // double-click window. Two aclick commands cannot get below ~470 ms press-to-press
+    // (each holds 240 ms and the UART ack only returns once the click has completed),
+    // which the target system reads as two single clicks (ADR-023).
+    vTaskDelay(pdMS_TO_TICKS(ABS_SETTLE_MS));
+    for (int press = 0; press < 2; press++) {
+        if (!hid_mouse_abs_button(MOUSE_BUTTON_LEFT)) {
+            hid_mouse_release_all();
+            return false;
+        }
+        vTaskDelay(pdMS_TO_TICKS(hold_ms));
+        if (!hid_mouse_abs_button(0)) {
+            hid_mouse_release_all();
+            return false;
+        }
+        if (press == 0) {
+            vTaskDelay(pdMS_TO_TICKS(gap_ms));
+        }
+    }
+    vTaskDelay(pdMS_TO_TICKS(ABS_RELEASE_MS));
+    return true;
+}
+
 //: Retry a relative button report: right after an absolute report the endpoint can be
 //: busy, and a silently dropped press is why mswipe did not hold the button.
 static bool hid_mouse_rel_button(uint8_t buttons)

@@ -21,6 +21,18 @@
 //: MAX_ESP32_LINE is the same number; `type` splits long text to fit it.
 #define CMD_LINE_MAX 126
 
+//: `adclick` timing contract (ADR-023): press hold and inter-click gap, in ms. The pair
+//: is pressed entirely inside the firmware so press-to-press stays at hold+gap (~200 ms
+//: by default); two `aclick` commands floor at ~470 ms press-to-press because each holds
+//: 240 ms and the UART ack only returns once the click has completed. The host mirrors
+//: these bounds and refuses before sending (`legacy_control.py`, `esp32_hid.py`).
+#define ABS_DCLICK_HOLD_DEFAULT_MS 100
+#define ABS_DCLICK_GAP_DEFAULT_MS   100
+#define ABS_DCLICK_HOLD_MIN_MS      20
+#define ABS_DCLICK_HOLD_MAX_MS      1000
+#define ABS_DCLICK_GAP_MIN_MS       20
+#define ABS_DCLICK_GAP_MAX_MS       2000
+
 static void print_hello(void)
 {
     printf("hello proto=2 fw=%s board=%s mode=%s max_line=%d features=",
@@ -32,7 +44,7 @@ static void print_hello(void)
 #if CONFIG_ARTEMIS_HID_INCLUDE_TOUCH
     printf(",touch");
 #endif
-    printf(",abs_pointer,abs_click\n");
+    printf(",abs_pointer,abs_click,abs_dclick\n");
 #endif
 }
 
@@ -64,6 +76,7 @@ static void print_help(void)
            "  move       <dx> <dy>          # mouse: relative cursor move\n"
            "  amove      <x> <y>            # mouse: absolute pointer (normalized 0..1000)\n"
            "  aclick                         # mouse: click at the absolute pointer\n"
+           "  adclick     [hold_ms] [gap_ms] # mouse: double-click at the absolute pointer\n"
            "  click                          # mouse: left click\n"
            "  mdown / mup                    # mouse: press/release left button\n"
            "  key        <usage>             # keyboard: press+release one HID key (decimal)\n"
@@ -116,6 +129,7 @@ static void handle_line(char *line)
         strcmp(cmd, "mup") == 0 || strcmp(cmd, "mswipe") == 0 ||
         strcmp(cmd, "wheel") == 0 ||
         strcmp(cmd, "amove") == 0 || strcmp(cmd, "aclick") == 0 ||
+        strcmp(cmd, "adclick") == 0 ||
         strcmp(cmd, "key") == 0 || strcmp(cmd, "keymod") == 0 ||
         strcmp(cmd, "kdown") == 0 || strcmp(cmd, "kup") == 0 ||
         strcmp(cmd, "type") == 0) {
@@ -212,6 +226,24 @@ static void handle_line(char *line)
         printf("[cmd] aclick\n");
         if (!hid_mouse_abs_click()) {
             printf("ERR abs mouse not ready (check usb)\n");
+        }
+    } else if (strcmp(cmd, "adclick") == 0) {
+        int parsed = sscanf(line, "%*s %d %d", &a, &b);
+        if (parsed == 0) {
+            a = ABS_DCLICK_HOLD_DEFAULT_MS;
+            b = ABS_DCLICK_GAP_DEFAULT_MS;
+        }
+        if (parsed <= 2 &&
+            a >= ABS_DCLICK_HOLD_MIN_MS && a <= ABS_DCLICK_HOLD_MAX_MS &&
+            b >= ABS_DCLICK_GAP_MIN_MS && b <= ABS_DCLICK_GAP_MAX_MS) {
+            printf("[cmd] adclick %d %d\n", a, b);
+            if (!hid_mouse_abs_double_click((uint32_t) a, (uint32_t) b)) {
+                printf("ERR abs mouse not ready (check usb)\n");
+            }
+        } else {
+            printf("usage: adclick [hold_ms %d..%d] [gap_ms %d..%d]\n",
+                   ABS_DCLICK_HOLD_MIN_MS, ABS_DCLICK_HOLD_MAX_MS,
+                   ABS_DCLICK_GAP_MIN_MS, ABS_DCLICK_GAP_MAX_MS);
         }
     } else if (strcmp(cmd, "home") == 0) {
         printf("[cmd] home\n");
