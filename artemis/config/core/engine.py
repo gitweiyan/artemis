@@ -23,22 +23,10 @@ from dotenv import load_dotenv
 
 from artemis.config.core.interpolator import interpolate_config_value
 from artemis.platform import platform
+from artemis.config.jsonc import strip_json_comments as _strip_json_comments
 from third_party.mobile_use.utils.logger import get_logger
 
 logger = get_logger(__name__)
-
-
-def _strip_json_comments(text: str) -> str:
-    """Strip // and /* */ comments from JSONC text while preserving string literals."""
-    pattern = r'//.*?$|/\*.*?\*/|\'(?:\\.|[^\\\'])*\'|"(?:\\.|[^\\"])*"'
-
-    def replacer(match: re.Match) -> str:
-        s = match.group(0)
-        if s.startswith("/"):
-            return ""
-        return s
-
-    return re.sub(pattern, replacer, text, flags=re.DOTALL | re.MULTILINE)
 
 
 def _deep_merge(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any]:

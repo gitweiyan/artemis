@@ -262,7 +262,7 @@ class IosRuntimeConfig:
 
         try:
             from artemis.config.paths import get_config_path
-            from third_party.mobile_use.utils.file import load_jsonc
+            from artemis.config.jsonc import load_jsonc
 
             path = get_config_path("artemis.jsonc")
             if not path.is_file():

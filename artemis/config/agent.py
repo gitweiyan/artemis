@@ -27,7 +27,7 @@ from artemis.config.constants import (
 )
 from artemis.config.paths import ROOT_DIR, get_config_path
 from artemis.llm.google import VideoProcessing
-from third_party.mobile_use.utils.file import load_jsonc
+from artemis.config.jsonc import load_jsonc
 from third_party.mobile_use.utils.logger import get_logger
 
 logger = get_logger(__name__)

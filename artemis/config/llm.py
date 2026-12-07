@@ -34,7 +34,7 @@ from third_party.mobile_use.config.llm import (
     LLMWithFallback,
     validate_vertex_ai_credentials,
 )
-from third_party.mobile_use.utils.file import load_jsonc
+from artemis.config.jsonc import load_jsonc
 from third_party.mobile_use.utils.logger import get_logger
 
 logger = get_logger(__name__)
