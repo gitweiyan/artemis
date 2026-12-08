@@ -11,13 +11,37 @@
 
 只有 Accepted ADR 是已生效决策。Execution Plan 中的推荐方案不能替代 ADR 的批准。
 
+## 复杂度上限与 Review Card（2026-12-08 起，ADR-024 起强制）
+
+生命周期与状态语义不变（见上节）。从 ADR-024 开始，新 ADR 必须遵守：
+
+1. **一份 ADR 一个核心决策**；出现两个可以独立接受/拒绝的决策就拆。
+2. **备选方案 ≤3**（含"维持现状"），**决策驱动因素 ≤5**，**独立且可验证的 MUST / MUST NOT 约束 ≤5**，
+   **主要架构边界 1 个**（可含直接耦合模块），**正文 2–3 页**。
+3. **Review Card 是新 ADR 的必需部分**，放在正文最前，字段与预算数值以
+   [ADR_TEMPLATE.md](ADR_TEMPLATE.md) 为准；两处必须保持一致。
+4. **超出任一上限必须先拆分或缩小范围**；`XL` 不得直接进入 Accepted。
+5. **旧 Accepted ADR 不追溯整改**：不回填 Review Card、不回填 Requirement ID、不为凑预算拆分、不改原状态。
+   已有 Proposed ADR 同样不擅自改写；只有重新提交或实质性修订时才适用新规范。
+6. **ADR 正文是决策与约束的唯一来源**。后续的符合性矩阵（如 `ADR_ENFORCEMENT_MATRIX`）只登记
+   Requirement ID、源章节、执行锚点与状态，**不得复制规则正文**，避免出现第二份架构规范。
+7. 实施计划、完整接口定义与测试用例写进独立文档或代码，ADR 内只留摘要 + 链接。
+
+### Requirement ID（ADR-024 起）
+
+- 格式 `ADR-NNN-Rn`（如 `ADR-024-R1`），在正文 §4 显式出现，每份 ADR ≤5 条。
+- ID 不得由章节序号、行号或约束顺序推导；约束移动或改写后 ID 不变；废弃的 ID 不复用，在决策日志里记 withdrawn。
+- ADR-024 之前的历史 ADR 不回填 ID。
+
 ## 新建与变更规则
 
 1. 新建文件使用 `ADR-NNN-short-title.md`，复制 [ADR_TEMPLATE.md](ADR_TEMPLATE.md)。
 2. 一个 ADR 只解决一个相对完整的架构决策；复杂议题拆分并显式记录依赖。
 3. Accepted ADR 不直接改写历史决策；改变方向时新建 ADR，并将旧 ADR 标记为 Superseded。
-4. ADR 必须列出当前分支代码证据、受影响的 Port/DTO/Capability/Adapter、Phase 阻塞、测试和回滚。
+4. ADR 必须列出当前分支代码证据、受影响的 Port/DTO/Capability/Adapter、Phase 阻塞、测试和回滚；
+   详细实施计划与测试用例改为摘要 + 链接，不粘贴进 ADR。
 5. 更新 ADR 状态时，同步更新执行计划 §8 的 Phase 阻塞表；不要在第三份文档复制完整架构规则。
+6. 新建 ADR（编号 ≥ 024）时必须先写 Review Card 并核对复杂度上限；超限先拆分，再进入评审。
 
 ## ADR → Phase 阻塞表
 

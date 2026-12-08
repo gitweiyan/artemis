@@ -6,13 +6,47 @@
 - **Blocks:** <PR / Phase>
 - **Related:** <contract sections, code paths, other ADRs>
 
+## Review Card
+
+Fill this in first; a reviewer decides from it whether to read the rest. Keep it to a glance — it is a
+summary of §1–§4, not a second copy of them.
+
+| Item | Value |
+|---|---|
+| Core decision question | <one sentence, phrased as the question the ADR answers> |
+| Recommended decision | <e.g. "Option B (adopt X)", or "keep status quo"> |
+| Why decide now | <the observed problem, the blocked PR / Phase, or the cost of waiting> |
+| Impact boundary | <the one boundary: e.g. L2↔L3 ports, L4 Profile composition, firmware protocol> |
+| Options considered | <2–3, including "keep status quo"> |
+| Decision drivers | <≤5> |
+| Independent constraints | <≤5; one per Requirement ID below> |
+| Directly depends on | <ADR-0NN …> |
+| Complexity | `S` / `M` / `XL` |
+| Estimated review | `15 min` / `30 min` / `needs splitting` |
+
+## Complexity budget (hard limits, from ADR-024 onwards)
+
+| Limit | Value |
+|---|---|
+| Core decisions per ADR | 1 |
+| Options, including status quo | ≤3 |
+| Decision drivers | ≤5 |
+| Independent MUST / MUST NOT constraints | ≤5 (one Requirement ID each) |
+| Main architectural boundaries | 1 (may include directly coupled modules) |
+| Body length | 2–3 pages |
+
+- **`XL` never goes to Accepted.** Split it, or shrink the scope, then re-submit.
+- Judgement is by *independent decisions and constraints*, not by keyword count or line count.
+- Implementation plans, full interface definitions and test suites live in their own documents or in
+  code; the ADR carries a two-line summary and a link.
+
 ## 1. Context and problem
 
 Describe the current behavior and why a decision is needed. Include exact repository paths, call chains, tests, and constraints. Distinguish observed facts from assumptions.
 
 ## 2. Decision drivers
 
-List the requirements and trade-offs that matter: correctness, portability, latency, safety, operability, compatibility, testability, and migration cost.
+List the requirements and trade-offs that matter: correctness, portability, latency, safety, operability, compatibility, testability, and migration cost. At most five.
 
 ## 3. Considered options
 
@@ -26,9 +60,29 @@ List the requirements and trade-offs that matter: correctness, portability, late
 - Benefits:
 - Costs / risks:
 
+Option C is allowed only when it is a genuinely different approach; one of the options should state
+what happens if nothing changes.
+
 ## 4. Proposed / accepted decision
 
 State one precise decision. Use **Proposed** while awaiting approval. Once accepted, write the enforceable rule and its scope here.
+
+### Requirement IDs
+
+Tag every independent, executable, verifiable constraint with an explicit ID; this is what a
+conformance matrix links to, so the wording here is the only source of truth.
+
+```markdown
+- **ADR-NNN-R1** MUST …            (one sentence, testable)
+- **ADR-NNN-R2** MUST NOT …
+- **ADR-NNN-R3** MAY …
+```
+
+- Format `ADR-NNN-Rn`, numbered from R1; at most five per ADR.
+- The ID lives in the body text, never derived from section or line order.
+- An ID is stable for the life of the ADR: moving or rewording a constraint keeps its ID.
+- A withdrawn ID is never reused; record it as withdrawn in §11 instead.
+- ADRs before ADR-024 have no IDs and are not retrofitted.
 
 ## 5. Consequences
 
@@ -54,15 +108,18 @@ State one precise decision. Use **Proposed** while awaiting approval. Once accep
 
 ## 7. Migration plan
 
-List small PRs, ordering, compatibility period, and explicit non-goals.
+Summarise the PR order and the compatibility window in three lines or fewer; link the detailed plan
+instead of pasting it here (e.g. `docs/architecture/REFACTOR_EXECUTION_PLAN.md`).
 
 ## 8. Verification and evidence
 
-- Unit / Contract tests:
-- Integration tests:
-- Hardware / platform evidence:
-- Observability / trace fields:
-- Criteria for marking capabilities `verified`:
+Summarise each evidence kind and link the suite; do not paste test cases.
+
+- Unit / Contract tests: <path, one line>
+- Integration tests: <path, one line>
+- Hardware / platform evidence: <what was measured on which rig, or `none yet`>
+- Observability / trace fields: <record fields a reviewer can re-open>
+- Criteria for marking capabilities `verified`: <the bar>
 
 ## 9. Rollback
 
