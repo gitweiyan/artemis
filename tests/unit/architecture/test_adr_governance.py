@@ -67,7 +67,11 @@ def test_adr_021_stays_proposed_despite_its_partial_approval():
 
 
 def test_legacy_adrs_are_exempt_from_the_card_and_ids():
-    legacy = [parse_adr(p) for p in sorted(ADR_DIR.glob("ADR-*.md")) if parse_adr(p).number < GOVERNED_FROM]
+    legacy = [
+        parse_adr(p)
+        for p in sorted(ADR_DIR.glob("ADR-*.md"))
+        if parse_adr(p).number < GOVERNED_FROM
+    ]
 
     assert legacy, "the repository still has pre-governance ADRs to remain compatible with"
     assert all(not doc.card and not doc.active_ids for doc in legacy)
@@ -122,7 +126,9 @@ def _repo(tmp_path: Path, adrs: dict[str, str], index: list[tuple[int, str, str]
         f"| ADR-{number:03d} | [ADR-{number:03d}]({target}) | {status} |\n"
         for number, target, status in index
     )
-    (adr_dir / "README.md").write_text(f"# ADRs\n\n| ADR | 主题 | 状态 |\n|---|---|---|\n{rows}", encoding="utf-8")
+    (adr_dir / "README.md").write_text(
+        f"# ADRs\n\n| ADR | 主题 | 状态 |\n|---|---|---|\n{rows}", encoding="utf-8"
+    )
     (adr_dir / "ADR_TEMPLATE.md").write_text("[README](README.md)\n", encoding="utf-8")
     return adr_dir
 
@@ -144,7 +150,10 @@ def test_a_matching_file_and_index_pass(tmp_path):
 def test_a_file_without_an_index_row_is_reported(tmp_path):
     adr_dir = _repo(
         tmp_path,
-        {"ADR-001-legacy.md": _adr_text(1, "Accepted"), "ADR-002-other.md": _adr_text(2, "Accepted")},
+        {
+            "ADR-001-legacy.md": _adr_text(1, "Accepted"),
+            "ADR-002-other.md": _adr_text(2, "Accepted"),
+        },
         [(1, "ADR-001-legacy.md", "**Accepted**")],
     )
 
@@ -152,7 +161,11 @@ def test_a_file_without_an_index_row_is_reported(tmp_path):
 
 
 def test_an_index_row_without_a_file_is_reported(tmp_path):
-    adr_dir = _repo(tmp_path, {"ADR-001-legacy.md": _adr_text(1, "Accepted")}, [(7, "ADR-007-ghost.md", "**Accepted**")])
+    adr_dir = _repo(
+        tmp_path,
+        {"ADR-001-legacy.md": _adr_text(1, "Accepted")},
+        [(7, "ADR-007-ghost.md", "**Accepted**")],
+    )
 
     codes = _check(adr_dir)
     assert any(problem.startswith("dangling_index: ADR-007") for problem in codes)
@@ -169,13 +182,21 @@ def test_a_duplicate_number_is_reported(tmp_path):
 
 
 def test_an_illegal_status_is_reported(tmp_path):
-    adr_dir = _repo(tmp_path, {"ADR-001-legacy.md": _adr_text(1, "Maybe")}, [(1, "ADR-001-legacy.md", "**Maybe**")])
+    adr_dir = _repo(
+        tmp_path,
+        {"ADR-001-legacy.md": _adr_text(1, "Maybe")},
+        [(1, "ADR-001-legacy.md", "**Maybe**")],
+    )
 
     assert any(problem.startswith("illegal_status: ADR-001") for problem in _check(adr_dir))
 
 
 def test_a_status_mismatch_is_reported(tmp_path):
-    adr_dir = _repo(tmp_path, {"ADR-001-legacy.md": _adr_text(1, "Accepted")}, [(1, "ADR-001-legacy.md", "**Proposed**")])
+    adr_dir = _repo(
+        tmp_path,
+        {"ADR-001-legacy.md": _adr_text(1, "Accepted")},
+        [(1, "ADR-001-legacy.md", "**Proposed**")],
+    )
 
     assert any(problem.startswith("status_mismatch: ADR-001") for problem in _check(adr_dir))
 
@@ -191,7 +212,9 @@ def test_an_index_link_pointing_at_another_adr_is_reported(tmp_path):
 
 
 def test_a_governed_adr_without_a_card_is_reported(tmp_path):
-    adr_dir = _repo(tmp_path, {"ADR-024-new.md": _adr_text(24)}, [(24, "ADR-024-new.md", "**Proposed**")])
+    adr_dir = _repo(
+        tmp_path, {"ADR-024-new.md": _adr_text(24)}, [(24, "ADR-024-new.md", "**Proposed**")]
+    )
 
     assert any(problem.startswith("missing_card: ADR-024") for problem in _check(adr_dir))
 
@@ -321,13 +344,21 @@ def test_gaps_in_requirement_ids_are_allowed(tmp_path):
 
 
 def test_a_legacy_adr_needs_neither_card_nor_ids(tmp_path):
-    adr_dir = _repo(tmp_path, {"ADR-023-legacy.md": _adr_text(23, "Accepted")}, [(23, "ADR-023-legacy.md", "**Accepted**")])
+    adr_dir = _repo(
+        tmp_path,
+        {"ADR-023-legacy.md": _adr_text(23, "Accepted")},
+        [(23, "ADR-023-legacy.md", "**Accepted**")],
+    )
 
     assert _check(adr_dir) == []
 
 
 def test_a_broken_relative_link_in_readme_is_reported(tmp_path):
-    adr_dir = _repo(tmp_path, {"ADR-001-legacy.md": _adr_text(1, "Accepted")}, [(1, "ADR-001-legacy.md", "**Accepted**")])
+    adr_dir = _repo(
+        tmp_path,
+        {"ADR-001-legacy.md": _adr_text(1, "Accepted")},
+        [(1, "ADR-001-legacy.md", "**Accepted**")],
+    )
     (adr_dir / "README.md").write_text("[gone](ADR-999-missing.md)\n", encoding="utf-8")
 
     assert any(problem.startswith("broken_link: README.md") for problem in _check(adr_dir))
@@ -357,7 +388,11 @@ def test_the_template_keeps_the_budget_and_levels(template_field):
 def test_ac01_valid_id_and_matching_number_pass(tmp_path):
     adr_dir = _repo(
         tmp_path,
-        {"ADR-024-new.md": _adr_text(24, card=_card(**{"Independent constraints": "1"}), ids=["ADR-024-R1"])},
+        {
+            "ADR-024-new.md": _adr_text(
+                24, card=_card(**{"Independent constraints": "1"}), ids=["ADR-024-R1"]
+            )
+        },
         [(24, "ADR-024-new.md", "**Proposed**")],
     )
 
@@ -367,7 +402,11 @@ def test_ac01_valid_id_and_matching_number_pass(tmp_path):
 def test_ac03_r0_ordinal_is_reported(tmp_path):
     adr_dir = _repo(
         tmp_path,
-        {"ADR-024-new.md": _adr_text(24, card=_card(**{"Independent constraints": "1"}), ids=["ADR-024-R0"])},
+        {
+            "ADR-024-new.md": _adr_text(
+                24, card=_card(**{"Independent constraints": "1"}), ids=["ADR-024-R0"]
+            )
+        },
         [(24, "ADR-024-new.md", "**Proposed**")],
     )
 
@@ -395,12 +434,18 @@ def test_ac07_card_declares_constraints_but_body_has_no_ids(tmp_path):
     assert any(problem.startswith("constraint_count_mismatch") for problem in _check(adr_dir))
 
 
-@pytest.mark.parametrize("field", ["Options considered", "Decision drivers", "Independent constraints"])
+@pytest.mark.parametrize(
+    "field", ["Options considered", "Decision drivers", "Independent constraints"]
+)
 @pytest.mark.parametrize("bad_value", ["many", "2 or 3", "unknown", "2/3"])
 def test_ac08_non_integer_count_fields_are_reported(tmp_path, field, bad_value):
     adr_dir = _repo(
         tmp_path,
-        {"ADR-024-new.md": _adr_text(24, card=_card(**{field: bad_value}), ids=["ADR-024-R1", "ADR-024-R2"])},
+        {
+            "ADR-024-new.md": _adr_text(
+                24, card=_card(**{field: bad_value}), ids=["ADR-024-R1", "ADR-024-R2"]
+            )
+        },
         [(24, "ADR-024-new.md", "**Proposed**")],
     )
 
@@ -408,9 +453,15 @@ def test_ac08_non_integer_count_fields_are_reported(tmp_path, field, bad_value):
 
 
 def test_ac09_counts_at_the_budget_pass(tmp_path):
-    card = _card(**{"Options considered": "3", "Decision drivers": "5", "Independent constraints": "5"})
+    card = _card(
+        **{"Options considered": "3", "Decision drivers": "5", "Independent constraints": "5"}
+    )
     ids = [f"ADR-024-R{i}" for i in range(1, 6)]
-    adr_dir = _repo(tmp_path, {"ADR-024-new.md": _adr_text(24, card=card, ids=ids)}, [(24, "ADR-024-new.md", "**Proposed**")])
+    adr_dir = _repo(
+        tmp_path,
+        {"ADR-024-new.md": _adr_text(24, card=card, ids=ids)},
+        [(24, "ADR-024-new.md", "**Proposed**")],
+    )
 
     assert _check(adr_dir) == []
 
@@ -426,7 +477,11 @@ def test_ac09_counts_at_the_budget_pass(tmp_path):
 def test_ac10_counts_over_the_budget_are_reported(tmp_path, field, limit, id_count):
     card = _card(**{field: str(limit + 1)})
     ids = [f"ADR-024-R{i}" for i in range(1, id_count + 1)]
-    adr_dir = _repo(tmp_path, {"ADR-024-new.md": _adr_text(24, card=card, ids=ids)}, [(24, "ADR-024-new.md", "**Proposed**")])
+    adr_dir = _repo(
+        tmp_path,
+        {"ADR-024-new.md": _adr_text(24, card=card, ids=ids)},
+        [(24, "ADR-024-new.md", "**Proposed**")],
+    )
 
     assert any(problem.startswith("budget_exceeded") for problem in _check(adr_dir))
 
@@ -478,7 +533,11 @@ def test_s01_a_cross_reference_is_not_a_declaration(tmp_path):
 def test_s02_a_malformed_id_suppresses_the_count_check(tmp_path):
     adr_dir = _repo(
         tmp_path,
-        {"ADR-024-new.md": _adr_text(24, card=_card(**{"Independent constraints": "1"}), ids=["ADR-24-R1"])},
+        {
+            "ADR-024-new.md": _adr_text(
+                24, card=_card(**{"Independent constraints": "1"}), ids=["ADR-24-R1"]
+            )
+        },
         [(24, "ADR-024-new.md", "**Proposed**")],
     )
     codes = _check(adr_dir)
@@ -500,7 +559,11 @@ def test_s03_a_link_form_bullet_is_not_a_declaration(tmp_path):
 
 def test_s04_zero_is_a_valid_count(tmp_path):
     card = _card(**{"Options considered": "0", "Independent constraints": "0"})
-    adr_dir = _repo(tmp_path, {"ADR-024-new.md": _adr_text(24, card=card, ids=[])}, [(24, "ADR-024-new.md", "**Proposed**")])
+    adr_dir = _repo(
+        tmp_path,
+        {"ADR-024-new.md": _adr_text(24, card=card, ids=[])},
+        [(24, "ADR-024-new.md", "**Proposed**")],
+    )
 
     assert _check(adr_dir) == []
 
@@ -508,7 +571,11 @@ def test_s04_zero_is_a_valid_count(tmp_path):
 def test_s05_a_leading_zero_ordinal_is_reported(tmp_path):
     adr_dir = _repo(
         tmp_path,
-        {"ADR-024-new.md": _adr_text(24, card=_card(**{"Independent constraints": "1"}), ids=["ADR-024-R01"])},
+        {
+            "ADR-024-new.md": _adr_text(
+                24, card=_card(**{"Independent constraints": "1"}), ids=["ADR-024-R01"]
+            )
+        },
         [(24, "ADR-024-new.md", "**Proposed**")],
     )
 
@@ -518,7 +585,11 @@ def test_s05_a_leading_zero_ordinal_is_reported(tmp_path):
 def test_s06_a_four_digit_adr_number_is_reported(tmp_path):
     adr_dir = _repo(
         tmp_path,
-        {"ADR-024-new.md": _adr_text(24, card=_card(**{"Independent constraints": "1"}), ids=["ADR-0024-R1"])},
+        {
+            "ADR-024-new.md": _adr_text(
+                24, card=_card(**{"Independent constraints": "1"}), ids=["ADR-0024-R1"]
+            )
+        },
         [(24, "ADR-024-new.md", "**Proposed**")],
     )
 
@@ -539,7 +610,11 @@ def test_s07_whitespace_padded_counts_parse(tmp_path):
 def test_s08_trailing_commentary_keeps_the_primary_status(tmp_path):
     adr_dir = _repo(
         tmp_path,
-        {"ADR-024-new.md": _adr_text(24, "Accepted", card=_card(), ids=["ADR-024-R1", "ADR-024-R2"])},
+        {
+            "ADR-024-new.md": _adr_text(
+                24, "Accepted", card=_card(), ids=["ADR-024-R1", "ADR-024-R2"]
+            )
+        },
         [(24, "ADR-024-new.md", "**Accepted**（rev 3）")],
     )
 
@@ -553,7 +628,11 @@ def test_s09_a_masked_illegal_status_is_reported(tmp_path):
 
     adr_dir = _repo(
         tmp_path,
-        {"ADR-024-new.md": _adr_text(24, "Maybe (Proposed)", card=_card(), ids=["ADR-024-R1", "ADR-024-R2"])},
+        {
+            "ADR-024-new.md": _adr_text(
+                24, "Maybe (Proposed)", card=_card(), ids=["ADR-024-R1", "ADR-024-R2"]
+            )
+        },
         [(24, "ADR-024-new.md", "Maybe (Proposed)")],
     )
     codes = _check(adr_dir)
@@ -567,7 +646,11 @@ def test_s10_duplicates_are_reported_before_dedup_for_counting(tmp_path):
 
     adr_dir = _repo(
         tmp_path,
-        {"ADR-024-new.md": _adr_text(24, card=_card(**{"Independent constraints": "1"}), ids=["ADR-024-R1", "ADR-024-R1"])},
+        {
+            "ADR-024-new.md": _adr_text(
+                24, card=_card(**{"Independent constraints": "1"}), ids=["ADR-024-R1", "ADR-024-R1"]
+            )
+        },
         [(24, "ADR-024-new.md", "**Proposed**")],
     )
     codes = _check(adr_dir)
