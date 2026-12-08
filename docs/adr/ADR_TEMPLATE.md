@@ -9,7 +9,8 @@
 ## Review Card
 
 Fill this in first; a reviewer decides from it whether to read the rest. Keep it to a glance — it is a
-summary of §1–§4, not a second copy of them.
+summary of §1–§4, not a second copy of them. Report the complexity level only; the review time follows
+from it (§ Complexity levels) — the two are never chosen independently.
 
 | Item | Value |
 |---|---|
@@ -22,7 +23,7 @@ summary of §1–§4, not a second copy of them.
 | Independent constraints | <≤5; one per Requirement ID below> |
 | Directly depends on | <ADR-0NN …> |
 | Complexity | `S` / `M` / `XL` |
-| Estimated review | `15 min` / `30 min` / `needs splitting` |
+| Estimated review | derived from the level: `S` → 15 min · `M` → 30 min · `XL` → split, no review |
 
 ## Complexity budget (hard limits, from ADR-024 onwards)
 
@@ -35,7 +36,18 @@ summary of §1–§4, not a second copy of them.
 | Main architectural boundaries | 1 (may include directly coupled modules) |
 | Body length | 2–3 pages |
 
-- **`XL` never goes to Accepted.** Split it, or shrink the scope, then re-submit.
+### Complexity levels
+
+| Level | Criteria | Review budget | Outcome |
+|---|---|---|---|
+| `S` | One boundary, contained blast radius, no cross-module coupling beyond the direct caller; fits every budget above. | 15 min | May go to review as Proposed |
+| `M` | Still **one** core decision, but the single boundary spans several directly coupled modules (e.g. a port plus its two adapters), or the rollback touches more than one layer. Fits every budget above. | 30 min | May go to review as Proposed |
+| `XL` | Exceeds **any** hard limit above — more than one core decision, >3 options, >5 drivers, >5 constraints, or more than one boundary. | none | **Not reviewed.** Split, or shrink the scope, and re-submit |
+
+- **`XL` never goes to Accepted**, and is never reviewed as-is: the only useful outcome of an XL
+  submission is the split proposal.
+- When in doubt between `S` and `M`, ask how many modules must change to honour the decision and to
+  roll it back; more than the direct caller means `M`.
 - Judgement is by *independent decisions and constraints*, not by keyword count or line count.
 - Implementation plans, full interface definitions and test suites live in their own documents or in
   code; the ADR carries a two-line summary and a link.
