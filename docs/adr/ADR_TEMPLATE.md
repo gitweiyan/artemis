@@ -9,8 +9,9 @@
 ## Review Card
 
 Fill this in first; a reviewer decides from it whether to read the rest. Keep it to a glance — it is a
-summary of §1–§4, not a second copy of them. Report the complexity level only; the review time follows
-from it (§ Complexity levels) — the two are never chosen independently.
+summary of §1–§4, not a second copy of them. Report counts and the complexity level only: the review
+time follows from the level (`Complexity levels`), and the caps live in `Complexity budget` — neither is
+restated here.
 
 | Item | Value |
 |---|---|
@@ -18,12 +19,12 @@ from it (§ Complexity levels) — the two are never chosen independently.
 | Recommended decision | <e.g. "Option B (adopt X)", or "keep status quo"> |
 | Why decide now | <the observed problem, the blocked PR / Phase, or the cost of waiting> |
 | Impact boundary | <the one boundary: e.g. L2↔L3 ports, L4 Profile composition, firmware protocol> |
-| Options considered | <2–3, including "keep status quo"> |
-| Decision drivers | <≤5> |
-| Independent constraints | <≤5; one per Requirement ID below> |
+| Options considered | <n, must include "keep status quo"> |
+| Decision drivers | <n> |
+| Independent constraints | <n; one per Requirement ID in §4> |
 | Directly depends on | <ADR-0NN …> |
 | Complexity | `S` / `M` / `XL` |
-| Estimated review | derived from the level: `S` → 15 min · `M` → 30 min · `XL` → split, no review |
+| Estimated review | derived from the level above — see `Complexity levels` |
 
 ## Complexity budget (hard limits, from ADR-024 onwards)
 
@@ -42,7 +43,7 @@ from it (§ Complexity levels) — the two are never chosen independently.
 |---|---|---|---|
 | `S` | One boundary, contained blast radius, no cross-module coupling beyond the direct caller; fits every budget above. | 15 min | May go to review as Proposed |
 | `M` | Still **one** core decision, but the single boundary spans several directly coupled modules (e.g. a port plus its two adapters), or the rollback touches more than one layer. Fits every budget above. | 30 min | May go to review as Proposed |
-| `XL` | Exceeds **any** hard limit above — more than one core decision, >3 options, >5 drivers, >5 constraints, or more than one boundary. | none | **Not reviewed.** Split, or shrink the scope, and re-submit |
+| `XL` | Exceeds **any** limit in `Complexity budget` — e.g. two independent core decisions, or a second boundary. | none | **Not reviewed.** Split, or shrink the scope, and re-submit |
 
 - **`XL` never goes to Accepted**, and is never reviewed as-is: the only useful outcome of an XL
   submission is the split proposal.
