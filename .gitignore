@@ -125,3 +125,10 @@ Thumbs.db
 # Grounding evaluation dataset (local evidence, screenshots are large)
 # The samples and score card are reproducible: `make grounding`.
 data/grounding/
+
+
+# Pi project-local runtime state, package caches, and private role memory
+.pi/git/
+.pi/npm/
+.pi/agent-memory/
+.pi/subagents/
