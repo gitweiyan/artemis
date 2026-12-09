@@ -1,0 +1,18 @@
+{
+  "packages": [
+    "npm:pi-subagents@0.90.0"
+  ],
+  "subagents": {
+    "projectRootResolution": "git-root",
+    "defaultSubagentContext": "fresh",
+    "defaultInheritGlobalContext": false,
+    "disabledFeatures": [
+      "agent-management",
+      "missions",
+      "watchdog",
+      "panes",
+      "external-machines",
+      "session-sharing"
+    ]
+  }
+}
