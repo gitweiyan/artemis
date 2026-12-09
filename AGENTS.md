@@ -142,3 +142,29 @@ ADR 至少包含：背景、当前实现证据、决策、备选方案、依赖�
 - 目前没有“调用方为零且迁移说明完成”的旧入口可安全删除；`BaseDeviceDriver`、`UnifiedMobileController`、`artemis/mcp`、`reflex.*` 仍是活跃兼容路径，不得凭目录名删除。
 - P9-B 仍被真实 macOS Profile 阻塞；Phase 7 是 design-only，Mock fixture 不能当作 P9-B 证据。
 - 新增跨层 import 时运行 `tests/unit/architecture/test_import_boundaries.py`；README/ADR/执行计划的状态必须同步更新。
+
+
+## 12. Pi Subagent Runtime
+
+The project-level Pi Subagent package and role profiles are configured in:
+- [.pi/settings.json](.pi/settings.json)
+- [.pi/agents/](.pi/agents/)
+- [docs/engineering/PI_SUBAGENTS_SETUP.md](docs/engineering/PI_SUBAGENTS_SETUP.md)
+
+For Standard and High Risk engineering tasks, use the configured Pi Subagent profiles rather than asking the user to assign a role on every session:
+- Architect responsibility: architect
+- Developer responsibility: developer
+- QA test-design mode: qa-planner
+- QA independent-verification mode: qa-verifier
+
+qa-planner and qa-verifier are two execution modes of the single logical QA role, not additional engineering roles.
+
+At task start, identify the active task and current workflow phase from the user's request, GitHub task record, approved document states, approval events, and exact SHAs. Then call only the profile responsible for that phase. Lite tasks may remain in the main session when delegation adds no value.
+
+Engineering Lead is the human user. When a plan, verification plan, exception, or delivery decision requires Engineering Lead approval, stop and present the evidence. Never infer approval from silence, a prior unrelated message, a model's conclusion, or a Subagent result.
+
+QA verification must use a fresh context and, for Standard / High Risk tasks, a managed Worktree based on the task ref after Developer has committed. The QA verifier must compare its actual HEAD with the requested DEV_SHA before tests. A mismatch, missing frozen plan, or missing approval is BLOCKED. Do not report verification for a different SHA.
+
+If the pinned project package is unavailable, do not claim the configured roles or their isolation are active. For Standard / High Risk work, report the runtime setup blocker rather than silently bypassing required role separation.
+
+Subagent results are recommendations and evidence, not approvals. The main session must validate returned role, model, task, SHA, and output before updating engineering records.
