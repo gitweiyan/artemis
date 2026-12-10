@@ -58,6 +58,10 @@ preflight: ## Assert which code is on disk before a trusted run (branch/HEAD/dir
 	@echo "🔎 Code identity (read this before trusting a run)..."
 	@if [ -x .venv/bin/python ]; then .venv/bin/python scripts/preflight.py; else uv run python scripts/preflight.py; fi
 
+gate: ## Run the CI-equivalent quality gates in a clean worktree at HEAD (scripts/clean_gate.py)
+	@echo "🧹 Running the CI-equivalent gates on the committed state..."
+	@if [ -x .venv/bin/python ]; then .venv/bin/python scripts/clean_gate.py; else uv run python scripts/clean_gate.py; fi
+
 test-case-battery: ## Run the real-device battery-level e2e case (needs a connected device)
 	@echo "🔋 Running the battery-level device case (pro + flash)..."
 	@uv run pytest tests/e2e/test_device_battery_level.py -m "e2e" -q
