@@ -51,7 +51,7 @@ Add `artemis/data_engine/privacy.py` (name may change after review):
 @dataclass(frozen=True)
 class PrivacyPolicy:
     mode: Literal["off", "standard", "strict"] = "standard"
-    redact_keys: frozenset[str]          # password/token/secret/otp/pin...
+    redact_keys: frozenset[str]  # password/token/secret/otp/pin...
     redact_patterns: tuple[re.Pattern, ...]
     persist_screenshots: Literal["full", "metadata", "none"] = "full"
     session_retention_days: int = 30

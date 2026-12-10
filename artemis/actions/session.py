@@ -20,4 +20,3 @@ async def get_action_service(ctx: Any, actuator: Any = None) -> Any:
             "no action service is composed on this context; build a device profile first"
         )
     return service
-

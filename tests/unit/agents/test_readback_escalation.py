@@ -25,7 +25,9 @@ from artemis.agents.validator import escalation as esc
 
 
 class _Tool:
-    def __init__(self, answer="the field shows latin letters, the IME is composing", raises=None, delay=0.0):
+    def __init__(
+        self, answer="the field shows latin letters, the IME is composing", raises=None, delay=0.0
+    ):
         self.answer = answer
         self.raises = raises
         self.delay = delay

@@ -255,7 +255,11 @@ class DeviceActionService:
                     if extension:
                         raw_result = await session.call_raw(wire_name, wire_args)
                         message = next(
-                            (b.text for b in raw_result.content if getattr(b, "type", "") == "text"),
+                            (
+                                b.text
+                                for b in raw_result.content
+                                if getattr(b, "type", "") == "text"
+                            ),
                             f"Extension tool '{raw_name}' completed.",
                         )
                         res = ActionResult.success(raw_name, message)
@@ -447,7 +451,9 @@ class DeviceActionService:
         located, record = await self._locate_coordinate_target(raw_name, args, state)
         record = dict(record or {})
         frame = getattr(state, "latest_screenshot", None)
-        state_name = str(record.get("state") or ("resolved" if record.get("point") else "unavailable"))
+        state_name = str(
+            record.get("state") or ("resolved" if record.get("point") else "unavailable")
+        )
         model_point = args.get("target")
         reason = record.get("reason")
         resolve: dict[str, Any] = {

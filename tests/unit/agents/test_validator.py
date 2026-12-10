@@ -968,6 +968,7 @@ async def test_exec_action_records_a_driver_incident():
     assert incident_category("something_new") is ValidationErrorCategory.GENERAL
     assert incident_category(None) is ValidationErrorCategory.GENERAL
 
+
 @pytest.mark.asyncio
 async def test_exec_action_leaves_android_results_untouched():
     from artemis.agents.validator.action_execution import exec_action
@@ -1087,7 +1088,9 @@ async def test_a_burst_aborts_when_an_earlier_member_changes_the_frontmost_app(
 
     safari, terminal = _foreground_pair()
     mock_context.device_session = SimpleNamespace(
-        adapter_state={"platform_extension": _window_extension(_ScriptedWindowInspect(safari, terminal))}
+        adapter_state={
+            "platform_extension": _window_extension(_ScriptedWindowInspect(safari, terminal))
+        }
     )
     decisions = json.dumps(
         [

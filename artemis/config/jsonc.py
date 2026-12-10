@@ -31,7 +31,9 @@ __all__ = ["load_jsonc", "strip_json_comments"]
 
 #: A string literal, a line comment, or a block comment — in that precedence order, so a ``//``
 #: inside a string is part of the string rather than the start of a comment.
-_TOKEN = re.compile(r"//.*?$|/\*.*?\*/|\'(?:\\.|[^\\\'])*\'|\"(?:\\.|[^\\\"])*\"", re.DOTALL | re.MULTILINE)
+_TOKEN = re.compile(
+    r"//.*?$|/\*.*?\*/|\'(?:\\.|[^\\\'])*\'|\"(?:\\.|[^\\\"])*\"", re.DOTALL | re.MULTILINE
+)
 
 
 def _keep_or_drop(match: re.Match) -> str:

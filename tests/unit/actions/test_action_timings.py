@@ -94,8 +94,6 @@ def test_a_swipe_records_the_same_split():
 
 @pytest.mark.parametrize("tool", ["press_key"])
 def test_a_non_point_action_still_reports_timings(tool):
-    result = asyncio.run(
-        _service(_Port()).execute(tool, {"key": "enter"}, "tc3", _state())
-    )
+    result = asyncio.run(_service(_Port()).execute(tool, {"key": "enter"}, "tc3", _state()))
 
     assert "dispatch_ms" in _timings_of(result)

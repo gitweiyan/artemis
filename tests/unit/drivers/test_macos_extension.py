@@ -203,7 +203,9 @@ def test_launch_goes_full_screen_once_the_app_is_frontmost(monkeypatch):
 
     monkeypatch.delenv("ARTEMIS_MACOS_FULLSCREEN_LAUNCH", raising=False)
     control, calls = _control()
-    frontmost = SimpleNamespace(name="Google Chrome", app_id="com.google.Chrome", bounds=(0, 0, 800, 900))
+    frontmost = SimpleNamespace(
+        name="Google Chrome", app_id="com.google.Chrome", bounds=(0, 0, 800, 900)
+    )
     lifecycle = MacosAppLifecycle(control, window_inspect=_inspect([frontmost]))
 
     result = lifecycle.launch("Chrome")
@@ -220,7 +222,9 @@ def test_launch_does_not_full_screen_the_wrong_app(monkeypatch):
 
     monkeypatch.delenv("ARTEMIS_MACOS_FULLSCREEN_LAUNCH", raising=False)
     control, calls = _control()
-    terminal = SimpleNamespace(name="Terminal", app_id="com.apple.Terminal", bounds=(0, 0, 500, 500))
+    terminal = SimpleNamespace(
+        name="Terminal", app_id="com.apple.Terminal", bounds=(0, 0, 500, 500)
+    )
     import artemis.drivers.macos.extension as extension
 
     lifecycle = MacosAppLifecycle(control, window_inspect=_inspect([terminal]))
@@ -240,7 +244,9 @@ def test_an_already_full_screen_app_is_left_alone(monkeypatch):
 
     monkeypatch.delenv("ARTEMIS_MACOS_FULLSCREEN_LAUNCH", raising=False)
     control, calls = _control()
-    chrome = SimpleNamespace(name="Google Chrome", app_id="com.google.Chrome", bounds=(0, 0, 1000, 1000))
+    chrome = SimpleNamespace(
+        name="Google Chrome", app_id="com.google.Chrome", bounds=(0, 0, 1000, 1000)
+    )
     lifecycle = MacosAppLifecycle(control, window_inspect=_inspect([chrome]))
 
     result = lifecycle.launch("Chrome")
@@ -266,7 +272,9 @@ def test_the_full_screen_launch_can_be_switched_off(monkeypatch):
 
     monkeypatch.setenv("ARTEMIS_MACOS_FULLSCREEN_LAUNCH", "0")
     control, calls = _control()
-    chrome = SimpleNamespace(name="Google Chrome", app_id="com.google.Chrome", bounds=(0, 0, 800, 900))
+    chrome = SimpleNamespace(
+        name="Google Chrome", app_id="com.google.Chrome", bounds=(0, 0, 800, 900)
+    )
 
     MacosAppLifecycle(control, window_inspect=_inspect([chrome])).launch("Chrome")
 
@@ -292,7 +300,8 @@ def test_the_prompt_teaches_how_to_describe_an_input_field():
     from artemis.drivers.macos.extension import build_macos_extension
 
     body = "\n".join(
-        section.body for section in build_macos_extension(RecordingControl()).prompt_guidance.sections
+        section.body
+        for section in build_macos_extension(RecordingControl()).prompt_guidance.sections
     )
 
     assert "Describing an input field" in body

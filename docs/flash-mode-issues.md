@@ -144,11 +144,11 @@ def _init_llm(self):
 `artemis/agents/log_analyzer/log_analyzer.py:232` 与 `286-295`：
 
 ```python
-current_messages.append(response)                     # ← assistant 带【全部】tool_calls 进入
-active_tool_calls = [tc for tc in response.tool_calls if name != "google_search"]   # ← 过滤
+current_messages.append(response)  # ← assistant 带【全部】tool_calls 进入
+active_tool_calls = [tc for tc in response.tool_calls if name != "google_search"]  # ← 过滤
 tool_outputs = await asyncio.gather(*(run_tool(tc) for tc in active_tool_calls))
 for tm in tool_outputs:
-    current_messages.append(tm)                       # ← 只为过滤后的调用追加结果
+    current_messages.append(tm)  # ← 只为过滤后的调用追加结果
 ```
 
 只要模型在同一轮里调用了被过滤的 `google_search`，就会出现"**声明的 tool_calls 多于随后的 tool 消息**" → 与 F3 同一个 400 家族。该文件**不在**已改用共享批量发射器的 8 个文件之列。

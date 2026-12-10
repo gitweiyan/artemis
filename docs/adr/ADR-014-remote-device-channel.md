@@ -244,13 +244,16 @@ class RemoteObservationPort(ObservationPort):
     # If supported, the same object implements ADR-015 UIHierarchySource.
     ...
 
+
 class RemoteActionDispatchPort(ActionDispatchPort):
     async def dispatch(command: ActionCommand) -> ActionDispatchResult:
         # Returns the Runtime-produced receipt and result.
         ...
 
+
 class RemoteSessionHandle:
     session_id: str
+
     async def close() -> SessionCloseReport: ...
     def cleanup_summary() -> SessionCleanupSummary: ...
 ```

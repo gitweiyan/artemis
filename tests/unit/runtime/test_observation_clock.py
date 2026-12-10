@@ -60,7 +60,9 @@ def test_dispatch_notes_the_skew_and_warns_when_the_observation_is_stale(caplog,
 
     from artemis.runtime import degradations
 
-    assert degradations.log_for(ctx).summary()["failure_counts"] == {degradations.OBSERVATION_STALE: 1}
+    assert degradations.log_for(ctx).summary()["failure_counts"] == {
+        degradations.OBSERVATION_STALE: 1
+    }
 
 
 def test_dispatch_stays_quiet_when_the_observation_is_fresh(caplog):
@@ -87,9 +89,7 @@ def test_the_warning_threshold_follows_the_runs_observation_budget(monkeypatch):
     assert _module().warn_after_seconds(SimpleNamespace()) == 30.0
 
 
-def test_a_twelve_second_observation_no_longer_warns_when_the_budget_is_thirty(
-    monkeypatch, caplog
-):
+def test_a_twelve_second_observation_no_longer_warns_when_the_budget_is_thirty(monkeypatch, caplog):
     monkeypatch.setenv("ARTEMIS_FLASH_MAX_OBSERVATION_AGE_S", "30")
     ctx = SimpleNamespace()
     _module().stamp_capture(ctx, now=0.0)

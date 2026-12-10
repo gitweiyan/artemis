@@ -328,7 +328,8 @@ class McpActionExecutor:
         if (
             isinstance(resolved, dict)
             and resolved
-            and str(resolved.get("frame") or "") == str(getattr(state, "latest_screenshot", "") or "")
+            and str(resolved.get("frame") or "")
+            == str(getattr(state, "latest_screenshot", "") or "")
         ):
             record = resolved.get("locate_anything")
             return args, dict(record) if isinstance(record, dict) else None

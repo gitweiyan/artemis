@@ -45,7 +45,9 @@ def _png(size=(400, 100), draw=None) -> bytes:
 
 def test_a_thin_tall_line_inside_the_box_is_a_caret():
     reading = _read_caret(
-        Image.open(io.BytesIO(_png(draw=lambda d: d.rectangle((90, 20, 91, 80), fill=(20, 20, 20))))),
+        Image.open(
+            io.BytesIO(_png(draw=lambda d: d.rectangle((90, 20, 91, 80), fill=(20, 20, 20))))
+        ),
         policy="lenient",
     )
 
@@ -63,7 +65,9 @@ def test_an_empty_box_is_absent_but_an_unreadable_one_is_unknown():
 
 def test_a_wide_bar_is_not_a_caret():
     reading = _read_caret(
-        Image.open(io.BytesIO(_png(draw=lambda d: d.rectangle((80, 20, 120, 80), fill=(20, 20, 20))))),
+        Image.open(
+            io.BytesIO(_png(draw=lambda d: d.rectangle((80, 20, 120, 80), fill=(20, 20, 20))))
+        ),
         policy="lenient",
     )
 
@@ -90,7 +94,9 @@ def test_strict_ignores_a_line_touching_the_box_edge():
     """A field's own border sits on the box edge; a caret never does."""
 
     bordered = Image.open(
-        io.BytesIO(_png(size=(200, 60), draw=lambda d: d.rectangle((0, 0, 1, 59), fill=(140, 140, 140))))
+        io.BytesIO(
+            _png(size=(200, 60), draw=lambda d: d.rectangle((0, 0, 1, 59), fill=(140, 140, 140)))
+        )
     )
 
     assert _read_caret(bordered, policy="lenient").state == "present"

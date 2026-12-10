@@ -204,7 +204,9 @@ def replay(session: str, *, db: Path, run_dir: Path) -> dict:
                 "step": r.step,
                 "action": r.action,
                 "target": r.target,
-                "verdicts": [{"kind": x.kind, "ok": x.ok, "evidence": x.evidence} for x in r.results],
+                "verdicts": [
+                    {"kind": x.kind, "ok": x.ok, "evidence": x.evidence} for x in r.results
+                ],
                 "recorded": r.recorded,
             }
             for r in failed
@@ -214,7 +216,10 @@ def replay(session: str, *, db: Path, run_dir: Path) -> dict:
                 "step": r.step,
                 "action": r.action,
                 "target": r.target,
-                "verdicts": [f"{x.kind}={'ok' if x.ok else ('FAIL' if x.ok is False else 'unknown')}" for x in r.results],
+                "verdicts": [
+                    f"{x.kind}={'ok' if x.ok else ('FAIL' if x.ok is False else 'unknown')}"
+                    for x in r.results
+                ],
                 "recorded": r.recorded,
             }
             for r in rows
@@ -238,11 +243,15 @@ def main() -> int:
         print(json.dumps(report, ensure_ascii=False, indent=2))
         return 0
     print(f"{report['session']}  {Path(report['run_dir']).name}")
-    print(f"动作 {report['actions_with_assertions']} 条 | 断言判失败 {report['assertion_failed']}"
-          f" | 无法判定 {report['assertion_unknown']} | 记录里失败 {report['recorded_failure']}")
+    print(
+        f"动作 {report['actions_with_assertions']} 条 | 断言判失败 {report['assertion_failed']}"
+        f" | 无法判定 {report['assertion_unknown']} | 记录里失败 {report['recorded_failure']}"
+    )
     for row in report["rows"]:
-        print(f"  step {str(row['step']):>3} {row['action']:<18} {str(row['target']):<14}"
-              f" {' '.join(row['verdicts']):<28} recorded={row['recorded']}")
+        print(
+            f"  step {str(row['step']):>3} {row['action']:<18} {str(row['target']):<14}"
+            f" {' '.join(row['verdicts']):<28} recorded={row['recorded']}"
+        )
     return 0
 
 
@@ -257,7 +266,10 @@ def _discover(session: str) -> Path | None:
             payload = json.loads(status.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             continue
-        if str(payload.get("session_id") or "").startswith(session) and (status.parent / "steps.json").exists():
+        if (
+            str(payload.get("session_id") or "").startswith(session)
+            and (status.parent / "steps.json").exists()
+        ):
             return status.parent
     return None
 

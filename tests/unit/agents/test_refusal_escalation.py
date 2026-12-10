@@ -155,4 +155,9 @@ def test_the_ledger_survives_steps_on_one_node(monkeypatch):
     execution_loop._note_refusal(node, {"action": "tap", "target_description": "搜索框"})
     execution_loop._note_refusal(node, {"action": "tap", "target_description": "搜索框"})
 
-    assert execution_loop._refusal_ledger(node).count({"action": "tap", "target_description": "搜索框"}) == 2
+    assert (
+        execution_loop._refusal_ledger(node).count(
+            {"action": "tap", "target_description": "搜索框"}
+        )
+        == 2
+    )

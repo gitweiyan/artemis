@@ -66,9 +66,7 @@ class HidControlSink:
 
         return CapabilitySet(
             supports_relative_pointer=True,
-            requires_pointer_precheck=not bool(
-                getattr(self.controller, "absolute_ready", False)
-            ),
+            requires_pointer_precheck=not bool(getattr(self.controller, "absolute_ready", False)),
             supports_text_input=True,
         )
 
@@ -241,7 +239,9 @@ class HidControlSink:
         """
         send = getattr(self._control, "mouse_move_abs", None)
         if not callable(send):
-            return ActionResult(False, "move_abs", "unsupported", "this control has no absolute move")
+            return ActionResult(
+                False, "move_abs", "unsupported", "this control has no absolute move"
+            )
         try:
             await asyncio.to_thread(send, int(nx), int(ny))
         except (OSError, RuntimeError, ValueError, AttributeError) as exc:

@@ -142,7 +142,7 @@ def test_builtin_registry_contains_the_reference_profiles():
     assert {profile.profile_id for profile in registry.profiles} == {
         "android.app",
         "ios.uvc_hid",
-        "uvc_hid",       # the macOS topology profile (ADR-016 §7)
+        "uvc_hid",  # the macOS topology profile (ADR-016 §7)
         "mock.screen",
     }
     assert len(registry.adapters) == 5
@@ -237,9 +237,7 @@ def test_a_profile_can_accept_any_of_several_pointer_channels():
                 platform="macos",
                 device_id="x",
                 profile_id="uvc_hid",
-                capability_ids=frozenset(
-                    {CapabilityId.FRAME_CAPTURE, CapabilityId.TOUCH_ABSOLUTE}
-                ),
+                capability_ids=frozenset({CapabilityId.FRAME_CAPTURE, CapabilityId.TOUCH_ABSOLUTE}),
             ),
             registry,
         )
@@ -281,9 +279,7 @@ def test_an_ios_request_without_a_pinned_profile_still_selects_the_ios_profile()
         CompositionRequest(
             platform="ios",
             device_id="ios-uvc",
-            capability_ids=frozenset(
-                {CapabilityId.FRAME_CAPTURE, CapabilityId.POINTER_RELATIVE}
-            ),
+            capability_ids=frozenset({CapabilityId.FRAME_CAPTURE, CapabilityId.POINTER_RELATIVE}),
         ),
         registry,
     )

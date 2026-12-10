@@ -57,15 +57,23 @@ def _short_frame(width: int, height: int) -> bytes:
 
 
 def _replace(**extra):
-    item = {"action": "focus_and_input_text", "clear_before_input": True, "text": "AirPods Pro",
-            "target_box": BOX}
+    item = {
+        "action": "focus_and_input_text",
+        "clear_before_input": True,
+        "text": "AirPods Pro",
+        "target_box": BOX,
+    }
     item.update(extra)
     return item
 
 
 def _append(**extra):
-    item = {"action": "focus_and_input_text", "clear_before_input": False, "text": "AirPods Pro",
-            "target_box": BOX}
+    item = {
+        "action": "focus_and_input_text",
+        "clear_before_input": False,
+        "text": "AirPods Pro",
+        "target_box": BOX,
+    }
     item.update(extra)
     return item
 
@@ -75,21 +83,34 @@ def test_ocr_spacing_and_case_do_not_decide_the_verdict():
 
 
 def test_the_mode_comes_from_whichever_field_the_action_carries():
-    assert input_mode({"action": "focus_and_input_text", "clear_before_input": True}) == MODE_REPLACE
-    assert input_mode({"action": "focus_and_input_text", "clear_before_input": False}) == MODE_APPEND
+    assert (
+        input_mode({"action": "focus_and_input_text", "clear_before_input": True}) == MODE_REPLACE
+    )
+    assert (
+        input_mode({"action": "focus_and_input_text", "clear_before_input": False}) == MODE_APPEND
+    )
     assert input_mode({"action": "input_text", "clear_exist": True}) == MODE_REPLACE
-    assert input_mode({"action": "focus_and_input_text"}) == MODE_APPEND, "the Operator verb defaults to append"
+    assert input_mode({"action": "focus_and_input_text"}) == MODE_APPEND, (
+        "the Operator verb defaults to append"
+    )
 
 
 def test_replace_is_verified_only_when_the_field_equals_the_payload(monkeypatch):
     assert readback(_replace(), _frame(), ocr=lambda _c: "airpods pro").state == STATE_VERIFIED
-    assert readback(_replace(), _frame(), ocr=lambda _c: "AirPods Pro Max").state == STATE_NOT_VERIFIED
+    assert (
+        readback(_replace(), _frame(), ocr=lambda _c: "AirPods Pro Max").state == STATE_NOT_VERIFIED
+    )
     assert readback(_replace(), _frame(), ocr=lambda _c: "旧查询").state == STATE_NOT_VERIFIED
 
 
 def test_append_is_verified_by_its_suffix():
-    assert readback(_append(), _frame(), ocr=lambda _c: "已选 红色 AirPods Pro").state == STATE_VERIFIED
-    assert readback(_append(), _frame(), ocr=lambda _c: "AirPods Pro Max").state == STATE_NOT_VERIFIED
+    assert (
+        readback(_append(), _frame(), ocr=lambda _c: "已选 红色 AirPods Pro").state
+        == STATE_VERIFIED
+    )
+    assert (
+        readback(_append(), _frame(), ocr=lambda _c: "AirPods Pro Max").state == STATE_NOT_VERIFIED
+    )
 
 
 def test_the_full_payload_is_compared_not_its_first_40_characters():
@@ -111,8 +132,18 @@ def test_a_multiline_payload_is_compared_as_a_whole():
 @pytest.mark.parametrize(
     "item, frame, ocr, reason",
     [
-        (_replace(target_box=None), _frame(), lambda _c: "AirPods Pro", "no trustworthy target_box"),
-        (_replace(target_box=[0, 0, 1000, 1000][:2]), _frame(), lambda _c: "x", "no trustworthy target_box"),
+        (
+            _replace(target_box=None),
+            _frame(),
+            lambda _c: "AirPods Pro",
+            "no trustworthy target_box",
+        ),
+        (
+            _replace(target_box=[0, 0, 1000, 1000][:2]),
+            _frame(),
+            lambda _c: "x",
+            "no trustworthy target_box",
+        ),
         (_replace(), None, lambda _c: "AirPods Pro", "no after frame"),
         (_replace(), _frame(), None, "no OCR available"),
         (_replace(text=""), _frame(), lambda _c: "x", "empty payload"),
@@ -288,7 +319,9 @@ def test_a_clipped_box_is_expanded_until_the_text_is_whole():
     """Record 4 on the rig: box [68,93,325,113] stopped after "AirPodsPro", the field held
     "AirPods Pro 2". Expanding the clipped side must recover the whole text."""
 
-    reader, calls = _width_reader({400: ("AirPodsPro 2", False, False), 0: ("AirPodsPro", False, True)})
+    reader, calls = _width_reader(
+        {400: ("AirPodsPro 2", False, False), 0: ("AirPodsPro", False, True)}
+    )
     item = _replace(text="AirPods Pro 2", target_box=[100, 400, 500, 460])
     result = readback(item, _frame(size=(1000, 1000)), ocr=reader)
 
@@ -311,7 +344,9 @@ def test_an_expansion_that_reveals_a_neighbour_is_not_trusted():
 
 def test_still_clipped_after_two_expansions_is_unknown():
     reader, calls = _width_reader({0: ("AirPodsPro", False, True)})
-    result = readback(_replace(target_box=[100, 400, 500, 460]), _frame(size=(1000, 1000)), ocr=reader)
+    result = readback(
+        _replace(target_box=[100, 400, 500, 460]), _frame(size=(1000, 1000)), ocr=reader
+    )
 
     assert result.state == STATE_UNKNOWN
     assert len(calls) == 3, "the first read plus two expansions, never more"
@@ -393,7 +428,10 @@ def test_a_box_that_is_not_field_shaped_is_not_trusted():
 def test_a_trustworthy_region_still_gets_its_verdict():
     item = _replace(target_box=[65, 91, 933, 161], model_normalized_coordinates=[209, 106])
 
-    assert readback(item, _frame(size=(448, 973)), ocr=lambda _c: "AirPods Pro").state == STATE_VERIFIED
+    assert (
+        readback(item, _frame(size=(448, 973)), ocr=lambda _c: "AirPods Pro").state
+        == STATE_VERIFIED
+    )
 
 
 def test_an_authoritative_source_is_marked_as_such():

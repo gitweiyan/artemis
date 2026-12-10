@@ -292,7 +292,8 @@ class IosRuntimeConfig:
             uvc_port_hint=_env(env, ENV_UVC_PORT_HINT) or cls._profile_port_hint(),
             uvc_crop=_crop(env),
             uvc_crop_explicit=_env(env, ENV_UVC_CROP) is not None,
-            screen_size=_size_dual(env, ENV_UVC_HID_SCREEN_SIZE, ENV_SCREEN_SIZE) or DEFAULT_SCREEN_SIZE,
+            screen_size=_size_dual(env, ENV_UVC_HID_SCREEN_SIZE, ENV_SCREEN_SIZE)
+            or DEFAULT_SCREEN_SIZE,
             pointer_gain=gain,
             enable_ocr=_flag_dual(env, ENV_UVC_HID_OCR, ENV_OCR, True),
             capture_mode=mode,

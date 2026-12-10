@@ -119,9 +119,7 @@ VERBS: list[tuple[str, dict[str, Any], str]] = [
 ]
 
 
-@pytest.mark.parametrize(
-    ("label", "item", "expected"), VERBS, ids=[row[0] for row in VERBS]
-)
+@pytest.mark.parametrize(("label", "item", "expected"), VERBS, ids=[row[0] for row in VERBS])
 def test_the_translator_satisfies_every_requirement_of_the_service(label, item, expected):
     name, args = to_canonical_call(item)
 

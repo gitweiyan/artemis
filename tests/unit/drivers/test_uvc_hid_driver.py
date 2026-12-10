@@ -275,12 +275,8 @@ def test_validate_pointer_reads_the_frame_through_the_safety_rule():
 
     driver = UvcHidDriver(_bare_session())
 
-    inside = asyncio.run(
-        driver.validate_pointer(Target("t", (0.4, 0.4, 0.6, 0.6), 0.9, "ocr"))
-    )
-    outside = asyncio.run(
-        driver.validate_pointer(Target("t", (0.0, 0.0, 0.2, 0.2), 0.9, "ocr"))
-    )
+    inside = asyncio.run(driver.validate_pointer(Target("t", (0.4, 0.4, 0.6, 0.6), 0.9, "ocr")))
+    outside = asyncio.run(driver.validate_pointer(Target("t", (0.0, 0.0, 0.2, 0.2), 0.9, "ocr")))
 
     assert inside.ok is True and inside.incident is None
     assert outside.ok is False and outside.incident == "pointer_off_target"

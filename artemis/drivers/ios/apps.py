@@ -72,9 +72,7 @@ class IOSAppLauncher:
                 height = getattr(after, "height", None) or getattr(before, "height", None)
                 if width and height:
                     min_pixels = max(3000, int(0.02 * int(width) * int(height)))
-                ok = changed(
-                    before.image, after.image, threshold=25, min_pixels=min_pixels
-                )
+                ok = changed(before.image, after.image, threshold=25, min_pixels=min_pixels)
             else:
                 ok = bool(verify(before.image, after.image))
             if not ok:

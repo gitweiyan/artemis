@@ -101,6 +101,7 @@ def get_controller(ctx: Any) -> Any:
         return resolver()
     raise RuntimeError("video analyzer requires a composed controller")
 
+
 TRANSCODE_SEMAPHORE = asyncio.Semaphore(2)
 MAIN_AGENT_SEMAPHORE = asyncio.Semaphore(2)
 API_SEMAPHORE = asyncio.Semaphore(5)

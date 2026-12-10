@@ -65,7 +65,9 @@ def test_a_transport_failure_returns_none_and_the_next_attempts_are_skipped(monk
         calls.append(1)
         raise OSError("connection refused")
 
-    monkeypatch.setattr("artemis.perception.locate_anything.urllib.request.urlopen", failing_urlopen)
+    monkeypatch.setattr(
+        "artemis.perception.locate_anything.urllib.request.urlopen", failing_urlopen
+    )
     detector = LocateAnythingDetector(cooldown_s=60.0)
 
     assert detector.detect(b"png") is None

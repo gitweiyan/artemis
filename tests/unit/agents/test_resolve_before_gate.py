@@ -492,7 +492,9 @@ def test_every_early_exit_of_the_locator_says_why():
         grounding=_Locator(),
     )
     with_ext = DeviceActionService(
-        SimpleNamespace(device_session=SimpleNamespace(adapter_state={"platform_extension": extension})),
+        SimpleNamespace(
+            device_session=SimpleNamespace(adapter_state={"platform_extension": extension})
+        ),
         port=object(),
     )
     _args, record = asyncio.run(
@@ -983,9 +985,7 @@ def test_the_pointer_is_parked_before_the_readback_frame_is_taken(tmp_path, monk
     os.utime(shot, (old, old))
     monkeypatch.setenv("ARTEMIS_SHADOW_ASSERTIONS", "0")
     monkeypatch.setenv("ARTEMIS_INPUT_READBACK", "1")
-    monkeypatch.setattr(
-        "artemis.agents.validator.execution_loop.POINTER_PARK_SETTLE_S", 0.0
-    )
+    monkeypatch.setattr("artemis.agents.validator.execution_loop.POINTER_PARK_SETTLE_S", 0.0)
 
     order: list[str] = []
 

@@ -60,10 +60,18 @@ MACOS_VOCABULARY = KeyboardVocabulary(
         KeyBinding("back", route="navigation"),  # Cmd+[ through the navigation port
         KeyBinding("previous_input_source", chord="ctrl+space"),
         KeyBinding("next_input_source", chord="ctrl+opt+space"),
-        KeyBinding("address_bar", chord="cmd+l", scope="app", app_families=frozenset({AppFamily.BROWSER})),
-        KeyBinding("new_tab", chord="cmd+t", scope="app", app_families=frozenset({AppFamily.BROWSER})),
-        KeyBinding("new_window", chord="cmd+n", scope="app", app_families=frozenset({AppFamily.BROWSER})),
-        KeyBinding("refresh", chord="cmd+r", scope="app", app_families=frozenset({AppFamily.BROWSER})),
+        KeyBinding(
+            "address_bar", chord="cmd+l", scope="app", app_families=frozenset({AppFamily.BROWSER})
+        ),
+        KeyBinding(
+            "new_tab", chord="cmd+t", scope="app", app_families=frozenset({AppFamily.BROWSER})
+        ),
+        KeyBinding(
+            "new_window", chord="cmd+n", scope="app", app_families=frozenset({AppFamily.BROWSER})
+        ),
+        KeyBinding(
+            "refresh", chord="cmd+r", scope="app", app_families=frozenset({AppFamily.BROWSER})
+        ),
         # "Enter Full Screen" is the same chord in every macOS app, and it is the one
         # thing that stops a *moving* desktop window from making clicks fail with
         # screen_changed (MC1, 2026-11-27: a live terminal's elapsed counter cost a tap).
@@ -201,7 +209,9 @@ class MacosAppLifecycle:
             self.control.type_text(name)
             self.control.press_named_key("enter")
         except (OSError, RuntimeError, ValueError, AttributeError) as exc:
-            return AppLifecycleResult(False, f"Spotlight launch failed: {exc}", needs_observation=False)
+            return AppLifecycleResult(
+                False, f"Spotlight launch failed: {exc}", needs_observation=False
+            )
         note = self._enter_fullscreen(name) if fullscreen_launch_enabled() else ""
         # Spotlight needs a moment; the caller must look at the next frame anyway.
         return AppLifecycleResult(
@@ -247,7 +257,9 @@ class MacosAppLifecycle:
             self.control._timed("keymod 8 20")  # Cmd+Q quits the frontmost app
         except (OSError, RuntimeError, ValueError, AttributeError) as exc:
             return AppLifecycleResult(False, f"quit failed: {exc}", needs_observation=False)
-        return AppLifecycleResult(True, "quit requested for the frontmost app", needs_observation=True)
+        return AppLifecycleResult(
+            True, "quit requested for the frontmost app", needs_observation=True
+        )
 
     def current(self) -> str | None:
         return None

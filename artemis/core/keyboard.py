@@ -100,6 +100,7 @@ def normalize_app_family(family: object) -> str:
     value = getattr(family, "value", family)
     return str(value if value is not None else "").strip().lower()
 
+
 #: Where a binding's wire name goes. ``navigation`` bindings are not keystrokes at
 #: all (iOS/macOS ``back`` is the navigation port / a left-edge drag).
 SCOPES: tuple[str, ...] = ("system", "app", "field")

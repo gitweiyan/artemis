@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Open an iOS app through Spotlight, optionally verifying a UVC screen change."""
+
 from __future__ import annotations
 
 import argparse
@@ -23,23 +24,35 @@ def main() -> int:
         parser.error("--port or ARTEMIS_ESP32_PORT is required")
 
     control = Esp32HidControl(args.port)
-    capture = None if args.no_capture else UvcCapture(
-        "USB Video", size=(1920, 1080), framerate=30,
-        crop=(736, 53, 1185, 1027), timeout_s=12,
+    capture = (
+        None
+        if args.no_capture
+        else UvcCapture(
+            "USB Video",
+            size=(1920, 1080),
+            framerate=30,
+            crop=(736, 53, 1185, 1027),
+            timeout_s=12,
+        )
     )
     try:
         control.preflight()
         result = IOSAppLauncher(control, wait_s=args.wait).open_app(
             args.app, query=args.query, capture=capture
         )
-        print(json.dumps({
-            "ok": result.ok,
-            "app": result.app,
-            "query": result.query,
-            "method": result.method,
-            "error": result.error,
-            "verified": capture is not None,
-        }, ensure_ascii=False))
+        print(
+            json.dumps(
+                {
+                    "ok": result.ok,
+                    "app": result.app,
+                    "query": result.query,
+                    "method": result.method,
+                    "error": result.error,
+                    "verified": capture is not None,
+                },
+                ensure_ascii=False,
+            )
+        )
         return 0 if result.ok else 1
     finally:
         control.close()

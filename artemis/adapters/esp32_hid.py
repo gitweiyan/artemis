@@ -63,7 +63,9 @@ class Esp32HidAdapter:
     def click_abs(self) -> None:
         self._send("aclick")
 
-    def double_click_abs(self, hold_ms: int = _DCLICK_HOLD_MS, gap_ms: int = _DCLICK_GAP_MS) -> None:
+    def double_click_abs(
+        self, hold_ms: int = _DCLICK_HOLD_MS, gap_ms: int = _DCLICK_GAP_MS
+    ) -> None:
         """Double-click at the absolute pointer's position (firmware ``adclick``, ADR-023)."""
         hold_ms, gap_ms = int(hold_ms), int(gap_ms)
         hold_min, hold_max = _DCLICK_HOLD_RANGE

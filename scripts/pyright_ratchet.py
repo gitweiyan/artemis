@@ -57,7 +57,9 @@ def main() -> int:
 
     counts = _errors()
     if args.update:
-        BASELINE.write_text(json.dumps(dict(sorted(counts.items())), indent=2) + "\n", encoding="utf-8")
+        BASELINE.write_text(
+            json.dumps(dict(sorted(counts.items())), indent=2) + "\n", encoding="utf-8"
+        )
         print(f"baseline written: {sum(counts.values())} error(s) across {len(counts)} file(s)")
         return 0
 

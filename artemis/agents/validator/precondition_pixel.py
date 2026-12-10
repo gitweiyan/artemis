@@ -346,11 +346,7 @@ def frame_point(
         return [round(x / 1000 * width), round(y / 1000 * height)]
 
     pixel = action_item.get("coordinates")
-    if (
-        device_size
-        and isinstance(pixel, (list, tuple))
-        and len(pixel) == 2
-    ):
+    if device_size and isinstance(pixel, (list, tuple)) and len(pixel) == 2:
         dev_w, dev_h = device_size
         if dev_w and dev_h:
             try:

@@ -269,8 +269,7 @@ def build_ios_profile(runtime, request, registry):
         measured, why = detect_uvc_crop(device=config.uvc_device, size=config.uvc_size)
         if measured is not None:
             logger.info(
-                f"UV C crop measured from a frame: {measured} ({why});"
-                " pin it with ARTEMIS_UVC_CROP"
+                f"UV C crop measured from a frame: {measured} ({why}); pin it with ARTEMIS_UVC_CROP"
             )
             return replace(config, uvc_crop=measured)
         logger.warning(f"UV C crop could not be measured ({why}); using {config.uvc_crop}")
@@ -405,8 +404,7 @@ def build_macos_profile(runtime, request, registry):
         )
         if measured is not None:
             logger.info(
-                f"UVC crop measured from a frame: {measured} ({why});"
-                " pin it with ARTEMIS_UVC_CROP"
+                f"UVC crop measured from a frame: {measured} ({why}); pin it with ARTEMIS_UVC_CROP"
             )
             return replace(config, uvc_crop=measured)
         logger.warning(f"UVC crop could not be measured ({why}); capturing the full frame")

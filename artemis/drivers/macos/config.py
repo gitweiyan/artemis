@@ -168,11 +168,7 @@ class MacosRuntimeConfig:
             raise MacosConfigError(f"{ENV_CAPTURE} must be 'stream' or 'frame', got {mode!r}")
         uvc_size = _size(env, "ARTEMIS_UVC_SIZE") or DEFAULT_MACOS_SIZE
         crop = _crop(env)
-        frame = (
-            (crop[2] - crop[0], crop[3] - crop[1])
-            if crop is not None
-            else uvc_size
-        )
+        frame = (crop[2] - crop[0], crop[3] - crop[1]) if crop is not None else uvc_size
         return cls(
             esp32_port=port,
             uvc_device=_env(env, ENV_UVC_DEVICE) or "USB Video",

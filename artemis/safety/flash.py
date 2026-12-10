@@ -96,9 +96,7 @@ _SINGLE_RISK = frozenset(
 #: admissible in a burst, but only up to a small explicit high-risk budget.
 FLASH_HIGH_RISK_ACTIONS = _SINGLE_RISK
 #: High-value actions must leave observable effect evidence (dHash or explicit pixel).
-FLASH_REQUIRED_EFFECT_ACTIONS = frozenset(
-    {"click", "click_sequence", "manage_app", "open_link"}
-)
+FLASH_REQUIRED_EFFECT_ACTIONS = frozenset({"click", "click_sequence", "manage_app", "open_link"})
 _POST_VERIFY = FLASH_REQUIRED_EFFECT_ACTIONS
 
 #: A single high-risk action is planned from a frame that must still be recent.

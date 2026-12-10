@@ -65,7 +65,11 @@ def cmd_stats(args) -> int:
         print("dataset is empty: run `build` first")
         return 1
     summary = score_samples(samples, max_shift_px=args.max_shift)
-    print(json.dumps({k: v for k, v in summary.items() if k != "failures"}, indent=2, ensure_ascii=False))
+    print(
+        json.dumps(
+            {k: v for k, v in summary.items() if k != "failures"}, indent=2, ensure_ascii=False
+        )
+    )
     return 0
 
 
@@ -152,15 +156,15 @@ def cmd_report(args) -> int:
         image = item.get("image") or ""
         # The dataset images live outside `reports/` (and are git-ignored); show the
         # path so a reader can open the exact frame instead of a dead relative link.
-        link = f'<code>{Path(image).parent.name}/{Path(image).name[:12]}…</code>' if image else "—"
+        link = f"<code>{Path(image).parent.name}/{Path(image).name[:12]}…</code>" if image else "—"
         rows.append(
             "<tr>"
             f'<td class="num">{item["distance_px"]:.0f}px</td>'
-            f'<td>{item["description_kind"]}</td>'
-            f'<td>{item["description"][:60]}</td>'
-            f'<td>{item["llm_point"]}</td>'
-            f'<td>{item["locator_point"]}</td>'
-            f'<td>{"ok" if item["success"] else (item.get("incident") or "failed")}</td>'
+            f"<td>{item['description_kind']}</td>"
+            f"<td>{item['description'][:60]}</td>"
+            f"<td>{item['llm_point']}</td>"
+            f"<td>{item['locator_point']}</td>"
+            f"<td>{'ok' if item['success'] else (item.get('incident') or 'failed')}</td>"
             f"<td>{link}</td></tr>"
         )
     dist = summary["distance_px"]
@@ -171,7 +175,9 @@ def cmd_report(args) -> int:
         sessions=summary["sessions"],
         samples=summary["samples"],
         score=summary["score"],
-        score_color="#15803d" if summary["score"] >= 70 else ("#b45309" if summary["score"] >= 40 else "#c1121f"),
+        score_color="#15803d"
+        if summary["score"] >= 70
+        else ("#b45309" if summary["score"] >= 40 else "#c1121f"),
         override=f"{summary['override_rate'] * 100:.1f}%",
         large=f"{summary['large_shift_rate'] * 100:.1f}%",
         noeffect=f"{summary['failure_rate'] * 100:.1f}%",
@@ -181,12 +187,19 @@ def cmd_report(args) -> int:
         noeffect_cls="bad" if summary["failure_rate"] > 0.2 else "",
         with_locator=summary["with_locator"],
         regions=summary["region_descriptions"],
-        p50=_fmt(dist["p50"]), p90=_fmt(dist["p90"]), p99=_fmt(dist["p99"]), pmax=_fmt(dist["max"]),
+        p50=_fmt(dist["p50"]),
+        p90=_fmt(dist["p90"]),
+        p99=_fmt(dist["p99"]),
+        pmax=_fmt(dist["max"]),
         within=f"{dist['within_max_shift'] * 100:.1f}%",
         max_shift=args.max_shift,
         failures="\n".join(rows) or '<tr><td colspan="7">没有超过阈值的样本</td></tr>',
     )
-    out = Path(args.html) if args.html else ROOT / "reports" / f"grounding-eval-{datetime.now():%Y%m%d}.html"
+    out = (
+        Path(args.html)
+        if args.html
+        else ROOT / "reports" / f"grounding-eval-{datetime.now():%Y%m%d}.html"
+    )
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(html, encoding="utf-8")
     print(f"wrote {out}")

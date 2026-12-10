@@ -71,12 +71,13 @@ FKA（Apple WWDC 2021 "Support Full Keyboard Access in your iOS app"，session 1
 class TapRequest:
     target_point: tuple[float, float]
     target_bbox: tuple[float, float, float, float] | None = None
-    expected_effect: str | None = None      # "screen_change" | "region_change" | None
+    expected_effect: str | None = None  # "screen_change" | "region_change" | None
+
 
 @dataclass(frozen=True)
 class ActionResult:
     success: bool
-    scheme: str                             # "pointer" | "keyboard"
+    scheme: str  # "pointer" | "keyboard"
     elapsed_ms: int
     incident: str | None
     metrics: dict
@@ -138,13 +139,13 @@ def locate_focus(before: bytes, after: bytes, *, frame_size) -> FocusBox | None
 ```python
 def choose_key(focus: FocusBox | None, target, history) -> str:
     if focus is None:
-        return "tab"                      # 首次建立焦点
+        return "tab"  # 首次建立焦点
     if focus.kind in ("input", "unknown"):
-        return "tab"                      # 输入框里方向键会移光标/改选择
+        return "tab"  # 输入框里方向键会移光标/改选择
     if focus.kind in ("list_item", "group"):
         if last_arrow_made_no_progress:
-            return "tab"                  # 方向无进展 → 换 Tab 组导航
-        return direction(focus, target)   # 主轴方向
+            return "tab"  # 方向无进展 → 换 Tab 组导航
+        return direction(focus, target)  # 主轴方向
     return "tab"
 ```
 
@@ -180,16 +181,16 @@ Space 后的验证：取 Space 前帧与之后 1 帧（必要时再 1 帧）：
 
 ```python
 capability = {
-  "device": "enabled" | "unavailable",
-  "pages": {
-     "<page_fingerprint>": {          # 帧降采样 dhash，排除焦点框区域
-        "header": "reachable",
-        "content_grid": "unreachable",
-     }
-  },
-  "targets": {
-     ("<page_fingerprint>", "<target_label 或量化坐标>"): "reachable" | "unreachable" | "unknown"
-  }
+    "device": "enabled" | "unavailable",
+    "pages": {
+        "<page_fingerprint>": {  # 帧降采样 dhash，排除焦点框区域
+            "header": "reachable",
+            "content_grid": "unreachable",
+        }
+    },
+    "targets": {
+        ("<page_fingerprint>", "<target_label 或量化坐标>"): "reachable" | "unreachable" | "unknown"
+    },
 }
 ```
 
@@ -200,18 +201,24 @@ capability = {
 ### 5.7 `auto` 策略：能力驱动，双预算
 
 ```python
-AUTO_FOCUS_MAX_STEPS = 2          # 未知目标的低成本探测
-AUTO_FOCUS_TIMEOUT_MS = 2500      # 步数或时间，先到即回退
-KEYBOARD_DEBUG_MAX_STEPS = 8      # 仅 keyboard 模式/调试
+AUTO_FOCUS_MAX_STEPS = 2  # 未知目标的低成本探测
+AUTO_FOCUS_TIMEOUT_MS = 2500  # 步数或时间，先到即回退
+KEYBOARD_DEBUG_MAX_STEPS = 8  # 仅 keyboard 模式/调试
+
 
 async def tap_auto(req, capability):
     state = capability.for_target(req)
-    if state == "unreachable": return await pointer_tap(req)
-    if state == "reachable":   return await keyboard_tap(req, timeout=AUTO_FOCUS_TIMEOUT_MS)
+    if state == "unreachable":
+        return await pointer_tap(req)
+    if state == "reachable":
+        return await keyboard_tap(req, timeout=AUTO_FOCUS_TIMEOUT_MS)
     result = await keyboard_probe(req, max_steps=2, timeout_ms=2500)
-    if result == "verified":  return result
-    if result == "page_moved": return RELOCATE_REQUIRED      # 不回退，重新 locate
-    if result == "activation_unknown": return UNKNOWN        # 不回退
+    if result == "verified":
+        return result
+    if result == "page_moved":
+        return RELOCATE_REQUIRED  # 不回退，重新 locate
+    if result == "activation_unknown":
+        return UNKNOWN  # 不回退
     capability.record(req, "unreachable")
     return await pointer_tap(req)
 ```

@@ -42,21 +42,28 @@ def _newest_session(db_path: Path) -> str | None:
     return str(row[0]) if row else None
 
 
-def record_session(session_id: str, *, db_path: str | Path | None = None,
-                   out_dir: str | Path | None = None) -> dict | None:
+def record_session(
+    session_id: str, *, db_path: str | Path | None = None, out_dir: str | Path | None = None
+) -> dict | None:
     """Append one session's samples. Returns the build result, or ``None`` on failure."""
 
     try:
-        return build_dataset(Path(db_path) if db_path else _db_path(), out_dir=out_dir or _OUT,
-                             session_ids=[session_id])
+        return build_dataset(
+            Path(db_path) if db_path else _db_path(),
+            out_dir=out_dir or _OUT,
+            session_ids=[session_id],
+        )
     except (OSError, sqlite3.Error, ValueError, TypeError, KeyError) as exc:
         logger.debug(f"Grounding dataset: session {session_id} not captured: {exc}")
         return None
 
 
-def record_latest_run(*, db_path: str | Path | None = None,
-                      out_dir: str | Path | None = None,
-                      session_id: str | None = None) -> dict | None:
+def record_latest_run(
+    *,
+    db_path: str | Path | None = None,
+    out_dir: str | Path | None = None,
+    session_id: str | None = None,
+) -> dict | None:
     """Record the run that just finished (by id, else the newest session)."""
 
     path = Path(db_path) if db_path else _db_path()

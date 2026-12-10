@@ -1384,11 +1384,11 @@ class OperatorNode:
                 return [{"action": "press_key", "keycode": f"KEYCODE_{binding.key.upper()}"}], None
 
             raw = str(key).strip()
-            if vocabulary.raw_keys and (
-                raw.lower().startswith(KEYCODE_PREFIX) or raw.isdigit()
-            ):
+            if vocabulary.raw_keys and (raw.lower().startswith(KEYCODE_PREFIX) or raw.isdigit()):
                 # Raw key-event passthrough (Android): keep the historical form.
-                literal = raw.upper() if raw.lower().startswith(KEYCODE_PREFIX) else f"KEYCODE_{raw}"
+                literal = (
+                    raw.upper() if raw.lower().startswith(KEYCODE_PREFIX) else f"KEYCODE_{raw}"
+                )
                 return [{"action": "press_key", "keycode": literal}], None
 
             return [], f"Error: {UnsupportedKey(key, vocabulary.key_list)}"

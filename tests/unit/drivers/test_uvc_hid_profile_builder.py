@@ -113,8 +113,9 @@ def _spec(calls, *, driver_factory=None):
         compose=lambda ctx, config: calls.append("compose"),
         before_descriptor=lambda ctx, config: calls.append("before_descriptor"),
         screen_size_for=lambda ctx, config: calls.append("screen_size") or (100, 200),
-        descriptor_factory=lambda ctx, config, host, size: calls.append("descriptor")
-        or _descriptor(),
+        descriptor_factory=lambda ctx, config, host, size: (
+            calls.append("descriptor") or _descriptor()
+        ),
         policy_factory=lambda config: calls.append("policy") or "policy",
         rig_for=lambda config, size: calls.append("rig") or "rig",
         driver_factory=driver_factory
@@ -152,9 +153,7 @@ def test_the_skeleton_runs_the_spec_hooks_in_order(wired):
 def test_the_skeleton_builds_the_capture_and_control_from_the_config(wired):
     ctx = SimpleNamespace()
 
-    factory_module._build_uvc_hid_profile(
-        ctx, SimpleNamespace(device=None), None, **_spec([])
-    )
+    factory_module._build_uvc_hid_profile(ctx, SimpleNamespace(device=None), None, **_spec([]))
 
     assert wired["captures"][0].device == "USB Video"
     assert wired["captures"][0].kwargs["crop"] == (10, 20, 110, 220)

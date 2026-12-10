@@ -65,7 +65,9 @@ CapabilitySet:
 ```python
 class UvcSource(PerceptionSource):
     async def snapshot(self) -> Frame: ...
-    async def ui_tree(self) -> None: return None
+    async def ui_tree(self) -> None:
+        return None
+
     async def ocr(self, frame: Frame) -> list[TextBox] | None: ...
     async def locate(self, frame: Frame, target: Target) -> Target | None: ...
 ```

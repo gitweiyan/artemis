@@ -1713,9 +1713,7 @@ def test_the_effect_baseline_is_the_frame_after_the_pointer_is_placed():
     session.connect()
     camera = _QuietCamera(control)
     control.absolute_moves.clear()
-    controller = SessionTapController(
-        session, capture=camera, detector=None, settle_timeout_s=0.0
-    )
+    controller = SessionTapController(session, capture=camera, detector=None, settle_timeout_s=0.0)
 
     controller.tap(224, 487)
 

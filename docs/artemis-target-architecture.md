@@ -84,14 +84,16 @@ class Frame:
     width: int
     height: int
     source: str
-    health: str          # ok / black / blocked / stale
+    health: str  # ok / black / blocked / stale
+
 
 @dataclass(frozen=True)
 class Target:
     label: str
     box: tuple[float, float, float, float]  # normalized 0..1
     confidence: float
-    source: str          # ocr / er / template / xml
+    source: str  # ocr / er / template / xml
+
 
 @dataclass(frozen=True)
 class ActionResult:

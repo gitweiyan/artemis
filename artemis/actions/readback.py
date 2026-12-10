@@ -212,9 +212,7 @@ def default_reader() -> Callable[[bytes], str | tuple[str, bool]] | None:
             def reader(image: bytes) -> tuple[str, bool]:
                 picture = Image.open(io.BytesIO(image))
                 if picture.height < UPSCALE_BELOW_PX:
-                    picture = picture.resize(
-                        (picture.width * 2, picture.height * 2), Image.LANCZOS
-                    )
+                    picture = picture.resize((picture.width * 2, picture.height * 2), Image.LANCZOS)
                     buffer = io.BytesIO()
                     picture.save(buffer, "PNG")
                     image = buffer.getvalue()
@@ -235,13 +233,9 @@ def default_reader() -> Callable[[bytes], str | tuple[str, bool]] | None:
                     key=lambda found: getattr(found, "box", (0, 0, 0, 0))[0],
                 )
                 text = " ".join(getattr(found, "text", "") for found in line)
-                edges = [
-                    getattr(found, "box", (0.0, 0.0, 1.0, 1.0))
-                    for found in line
-                ]
+                edges = [getattr(found, "box", (0.0, 0.0, 1.0, 1.0)) for found in line]
                 clipped = any(
-                    box[2] >= 1.0 - EDGE_CLIP_RATIO or box[0] <= EDGE_CLIP_RATIO
-                    for box in edges
+                    box[2] >= 1.0 - EDGE_CLIP_RATIO or box[0] <= EDGE_CLIP_RATIO for box in edges
                 )
                 return text, clipped
 
@@ -251,9 +245,7 @@ def default_reader() -> Callable[[bytes], str | tuple[str, bool]] | None:
     return reader
 
 
-def _read(
-    ocr: Callable[[bytes], str | tuple], crop: bytes
-) -> tuple[str | None, bool, bool]:
+def _read(ocr: Callable[[bytes], str | tuple], crop: bytes) -> tuple[str | None, bool, bool]:
     """One OCR read, normalised to (text, clipped_left, clipped_right).
 
     Accepts the plain string a simple test reader returns, the older ``(text, clipped)`` pair,
@@ -302,7 +294,9 @@ def _box(action_item: dict[str, Any]) -> tuple[int, int, int, int] | None:
     return (left, top, right, bottom)
 
 
-def _rect(frame_size: tuple[int, int], box: tuple[int, int, int, int]) -> tuple[int, int, int, int] | None:
+def _rect(
+    frame_size: tuple[int, int], box: tuple[int, int, int, int]
+) -> tuple[int, int, int, int] | None:
     """The crop's pixel rectangle: the box, converted once, with its edges trimmed."""
 
     width, height = frame_size
@@ -330,7 +324,11 @@ def _open(frame: bytes):
 def _authority(action_item: dict[str, Any]) -> str:
     """Which source produced the region. Only a UI tree may claim an authoritative verdict."""
 
-    return AUTHORITY_UI_TREE if action_item.get("target_box_source") == AUTHORITY_UI_TREE else AUTHORITY_GROUNDING_BOX
+    return (
+        AUTHORITY_UI_TREE
+        if action_item.get("target_box_source") == AUTHORITY_UI_TREE
+        else AUTHORITY_GROUNDING_BOX
+    )
 
 
 def _region_untrusted(
@@ -409,10 +407,14 @@ def readback(
     if box is None:
         return Readback(STATE_UNKNOWN, reason="no trustworthy target_box", **base)
     if ocr is None:
-        return Readback(STATE_UNKNOWN, reason="no OCR available", box=box, box_source="grounding_box", **base)
+        return Readback(
+            STATE_UNKNOWN, reason="no OCR available", box=box, box_source="grounding_box", **base
+        )
     image = _open(frame)
     if image is None:
-        return Readback(STATE_UNKNOWN, reason="frame undecodable", box=box, box_source="grounding_box", **base)
+        return Readback(
+            STATE_UNKNOWN, reason="frame undecodable", box=box, box_source="grounding_box", **base
+        )
     authority = _authority(action_item)
     untrusted = _region_untrusted(action_item, box, image.size)
     if untrusted is not None:
@@ -478,15 +480,23 @@ def readback(
     # holds a fragment of the payload while the text is still being composed (measured
     # 2026-12-02: payload "lanyaerji" read back as "Lanyaer" a moment before it committed to
     # 蓝牙耳机). A strict prefix is "not finished yet", never "wrong content".
-    tail = seen if len(seen) <= len(wanted) else seen[-len(wanted):]
+    tail = seen if len(seen) <= len(wanted) else seen[-len(wanted) :]
     if tail != wanted and wanted.startswith(tail):
         return Readback(STATE_UNKNOWN, reason="input still being composed", **evidence)
     if mode == MODE_REPLACE:
         state = STATE_VERIFIED if seen == wanted else STATE_NOT_VERIFIED
-        reason = "field equals the payload" if state == STATE_VERIFIED else "field differs from the payload"
+        reason = (
+            "field equals the payload"
+            if state == STATE_VERIFIED
+            else "field differs from the payload"
+        )
     else:
         state = STATE_VERIFIED if seen.endswith(wanted) else STATE_NOT_VERIFIED
-        reason = "field ends with the payload" if state == STATE_VERIFIED else "field does not end with the payload"
+        reason = (
+            "field ends with the payload"
+            if state == STATE_VERIFIED
+            else "field does not end with the payload"
+        )
     if not wanted:
         return Readback(STATE_UNKNOWN, reason="empty payload", **evidence)
     return Readback(state, reason=reason, **evidence)

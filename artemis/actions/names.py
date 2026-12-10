@@ -30,6 +30,7 @@ from typing import Any
 
 __all__ = ["OPERATOR_ACTION_TO_CANONICAL", "to_canonical_call"]
 
+
 #: Operator-internal action verb -> canonical tool name.
 def _with_description(args: dict[str, Any], action_item: dict[str, Any]) -> dict[str, Any]:
     """Forward the model's own ``target_description`` (ADR-017).

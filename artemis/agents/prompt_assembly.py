@@ -57,9 +57,7 @@ def append_platform_guidance(prompt: str, ctx) -> str:
     marker = f"<!-- platform-extension:{guidance.guidance_id} -->"
     if marker in prompt:
         return prompt
-    rendered = "\n\n".join(
-        f"## {section.title}\n{section.body}" for section in guidance.sections
-    )
+    rendered = "\n\n".join(f"## {section.title}\n{section.body}" for section in guidance.sections)
     return prompt.rstrip() + "\n\n" + marker + "\n\n" + rendered
 
 

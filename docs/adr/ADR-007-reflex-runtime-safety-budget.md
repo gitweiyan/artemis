@@ -127,8 +127,8 @@ class ReflexBudget:
 保留现有 `StopReason` 枚举（兼容），新增：
 
 ```python
-ReflexResult.incident: str | None       # canonical §7.2 value, or None
-ReflexResult.incidents: tuple[str, ...] # bounded, de-duplicated observed incidents
+ReflexResult.incident: str | None  # canonical §7.2 value, or None
+ReflexResult.incidents: tuple[str, ...]  # bounded, de-duplicated observed incidents
 ```
 
 映射规则：

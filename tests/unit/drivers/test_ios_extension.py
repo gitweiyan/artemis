@@ -151,9 +151,7 @@ def test_the_ios_guidance_carries_the_keyboard_doctrine():
     from artemis.drivers.ios.extension import IOSPlatformExtension
 
     extension = IOSPlatformExtension.build(SimpleNamespace(name="hid"))
-    body = "\n".join(
-        section.body for section in extension.prompt_guidance.sections
-    )
+    body = "\n".join(section.body for section in extension.prompt_guidance.sections)
 
     assert "keyboard before pointer" in body
     assert "Cmd+Space" in body and "Cmd+H" in body

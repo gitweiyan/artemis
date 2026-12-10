@@ -251,9 +251,7 @@ def test_a_stale_resolution_does_not_retain_the_old_box(monkeypatch):
         "target_resolved": {"frame": "old.jpg", "target": [500, 500], "locate_anything": {}},
     }
 
-    updated, record = asyncio.run(
-        service._locate_coordinate_target("click", args, state)
-    )
+    updated, record = asyncio.run(service._locate_coordinate_target("click", args, state))
 
     assert record["state"] == "resolved", "it did locate again"
     assert "target_box" not in updated, "the old frame's box must not survive"

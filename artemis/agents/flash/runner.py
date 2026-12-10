@@ -154,7 +154,6 @@ class _TurnRecord:
         return None
 
 
-
 #: ``0``/``off`` turns the Flash step summarizer off for this process (one LLM call per
 #: step). Unset keeps the configured behaviour.
 ENV_STEP_SUMMARIZER = "ARTEMIS_FLASH_STEP_SUMMARIZER"

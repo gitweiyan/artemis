@@ -220,9 +220,7 @@ def test_capture_mode_helper_reads_both_names():
     assert capture_mode_from_env({"ARTEMIS_UVC_HID_CAPTURE": "stream"}) == "stream"
     assert capture_mode_from_env({"ARTEMIS_IOS_CAPTURE": "stream"}) == "stream"
     assert (
-        capture_mode_from_env(
-            {"ARTEMIS_IOS_CAPTURE": "frame", "ARTEMIS_UVC_HID_CAPTURE": "stream"}
-        )
+        capture_mode_from_env({"ARTEMIS_IOS_CAPTURE": "frame", "ARTEMIS_UVC_HID_CAPTURE": "stream"})
         == "stream"
     )
     assert capture_mode_from_env({}) == "frame"

@@ -66,8 +66,9 @@ def test_missing_frames_answer_unknown_and_never_fail_the_action():
 
 
 def test_a_wait_records_nothing_because_it_promises_nothing():
-    assert verdicts({"action": "wait_for_delay"}, before=None, after=None,
-                    env={ENV_SHADOW: "1"}) == []
+    assert (
+        verdicts({"action": "wait_for_delay"}, before=None, after=None, env={ENV_SHADOW: "1"}) == []
+    )
 
 
 def test_the_verdict_never_touches_the_action_item():

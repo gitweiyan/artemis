@@ -546,7 +546,9 @@ class _FocusController:
         message = "Tap failed at (540, 1200)"
         if incident:
             message = f"{message} · incident={incident}"
-        self.tap_output = TapOutput(error=message if incident else None, incident=incident, metrics=metrics)
+        self.tap_output = TapOutput(
+            error=message if incident else None, incident=incident, metrics=metrics
+        )
         self.focused = focused
         self.calls: list[tuple] = []
 

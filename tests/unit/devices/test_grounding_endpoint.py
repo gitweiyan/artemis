@@ -78,9 +78,7 @@ def test_probe_grounding_reads_a_health_payload(monkeypatch):
         def read(self):
             return b'{"ok": true, "model": "GroundingPI/GroundingPI", "device": "mps:0"}'
 
-    monkeypatch.setattr(
-        "urllib.request.urlopen", lambda url, timeout: _Response(), raising=True
-    )
+    monkeypatch.setattr("urllib.request.urlopen", lambda url, timeout: _Response(), raising=True)
 
     info = probe_grounding("http://127.0.0.1:7862")
 

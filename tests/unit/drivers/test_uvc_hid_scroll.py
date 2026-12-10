@@ -60,7 +60,9 @@ def test_a_swipe_up_scrolls_the_content_up_with_positive_ticks():
     assert sink.calls[0] == ("move_abs", 600, 700)
     assert [call[0] for call in sink.calls[1:]] == ["wheel"] * (len(sink.calls) - 1)
     assert sum(call[1] for call in sink.calls) > 0  # swipe up -> content up
-    assert sum(call[1] for call in sink.calls if call[0] == "wheel") == round(432 / WHEEL_SCROLL.px_per_tick)
+    assert sum(call[1] for call in sink.calls if call[0] == "wheel") == round(
+        432 / WHEEL_SCROLL.px_per_tick
+    )
 
 
 def test_a_swipe_down_scrolls_the_content_down():

@@ -37,7 +37,9 @@ def _outcome(action: str, *, success=True, readback=None, text="AirPods Pro"):
 
 
 def test_a_verified_input_does_not_stop_anything():
-    outcome = _outcome("focus_and_input_text", readback={"state": "verified", "control_decision": "continue"})
+    outcome = _outcome(
+        "focus_and_input_text", readback={"state": "verified", "control_decision": "continue"}
+    )
 
     assert loop._readback_stop_reason(outcome) is None
 
@@ -122,7 +124,11 @@ def test_the_dependent_actions_are_skipped_when_control_is_on(monkeypatch):
     outcomes = [
         _outcome(
             "focus_and_input_text",
-            readback={"state": "unknown", "reason": "no readable text", "control_decision": "stop_and_review"},
+            readback={
+                "state": "unknown",
+                "reason": "no readable text",
+                "control_decision": "stop_and_review",
+            },
         )
     ]
 
@@ -138,7 +144,9 @@ def test_the_dependent_actions_are_skipped_when_control_is_on(monkeypatch):
     assert result["open_incident"] is None, "unknown is not a failure"
 
 
-def test_not_verified_books_a_verification_incident_without_calling_it_a_dispatch_failure(monkeypatch):
+def test_not_verified_books_a_verification_incident_without_calling_it_a_dispatch_failure(
+    monkeypatch,
+):
     actions = [
         {"action": "focus_and_input_text", "text": "AirPods Pro"},
         {"action": "tap", "coordinates": [500, 800]},
@@ -176,7 +184,11 @@ def test_without_the_switch_everything_runs_as_before(monkeypatch):
     outcomes = [
         _outcome(
             "focus_and_input_text",
-            readback={"state": "unknown", "reason": "no readable text", "control_decision": "stop_and_review"},
+            readback={
+                "state": "unknown",
+                "reason": "no readable text",
+                "control_decision": "stop_and_review",
+            },
         ),
         _outcome("tap"),
     ]

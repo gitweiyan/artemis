@@ -51,6 +51,7 @@
 def _sink(control):
     from artemis.control.hid import HidControlSink
     from artemis.reflex.mouse import PointerSession
+
     session = PointerSession(control, frame_size=(449, 974), gain=(2.0, 2.0))
     return HidControlSink(session, controller=None)
 
@@ -59,7 +60,8 @@ class _RelativeOnly:
     def mouse_move(self, dx, dy): ...
     def mouse_click(self): ...
     def mouse_home(self): ...
-    def preflight(self): return {}
+    def preflight(self):
+        return {}
 
 
 class _AbsolutePointer(_RelativeOnly):
@@ -82,6 +84,7 @@ def test_an_absolute_pointer_report_removes_the_precheck():
 
 def test_the_class_attribute_stays_the_conservative_contract():
     from artemis.control.hid import HidControlSink
+
     assert HidControlSink.capabilities.supports_absolute_pointer is False
     assert HidControlSink.capabilities.requires_pointer_precheck is True
 ```
@@ -91,6 +94,7 @@ def test_the_class_attribute_stays_the_conservative_contract():
 ```python
 def test_the_default_is_relative_pointer_without_absolute_positioning():
     from artemis.devices.capabilities import CapabilitySet
+
     caps = CapabilitySet()
     assert caps.supports_absolute_pointer is False
     assert caps.supports_absolute_tap is False
@@ -189,12 +193,16 @@ git commit -m "feat(capabilities): report whether the pointer can be placed abso
 
 ```python
 def test_the_precheck_flag_is_derived_from_the_capabilities():
-    relative = select_composition(_ios())                       # 相对指针，无绝对报告
-    absolute = select_composition(_ios(capabilities=CapabilitySet(
-        supports_relative_pointer=True,
-        supports_absolute_pointer=True,
-        supports_text_input=True,
-    )))
+    relative = select_composition(_ios())  # 相对指针，无绝对报告
+    absolute = select_composition(
+        _ios(
+            capabilities=CapabilitySet(
+                supports_relative_pointer=True,
+                supports_absolute_pointer=True,
+                supports_text_input=True,
+            )
+        )
+    )
 
     assert relative.requires_pointer_precheck is True
     assert absolute.requires_pointer_precheck is False
@@ -202,8 +210,9 @@ def test_the_precheck_flag_is_derived_from_the_capabilities():
 
 
 def test_an_app_device_never_requires_a_pointer_precheck():
-    profile = DeviceProfile(platform="android", device_id="adb", capabilities=ANDROID,
-                            screen_size=(1080, 2400))
+    profile = DeviceProfile(
+        platform="android", device_id="adb", capabilities=ANDROID, screen_size=(1080, 2400)
+    )
     assert select_composition(profile).requires_pointer_precheck is False
 
 
@@ -302,8 +311,9 @@ def test_a_claimed_absolute_pointer_without_the_methods_refuses_to_click():
     session = PointerSession(_RelativeOnly(), frame_size=(449, 974), gain=(2.0, 2.0))
     controller = SessionTapController(session, capture=None, detector=None, absolute=True)
     sink = HidControlSink(session, controller)
-    sink.capabilities = CapabilitySet(supports_relative_pointer=True,
-                                      supports_absolute_pointer=True)   # 谎报
+    sink.capabilities = CapabilitySet(
+        supports_relative_pointer=True, supports_absolute_pointer=True
+    )  # 谎报
 
     result = asyncio.run(sink.tap_abs(200, 300))
     assert result.ok is False
@@ -330,13 +340,17 @@ Expected: `AttributeError: ... has no attribute 'absolute'/-'absolute_ready'` �
 `artemis/control/hid.py::tap_abs` 开头（只挡"能力谎报"一种情况）：
 
 ```python
-        # The capability is the contract, the methods are the truth: a sink that claims an
-        # absolute report without them would otherwise drift into the pointer loop and
-        # silently click somewhere else.
-        if self.capabilities.supports_absolute_pointer and not has_absolute_pointer(self._control):
-            return ActionResult(False, "tap_abs", "absolute_unavailable",
-                                "capabilities claim an absolute pointer report but the"
-                                " control has no mouse_move_abs/mouse_click_abs")
+# The capability is the contract, the methods are the truth: a sink that claims an
+# absolute report without them would otherwise drift into the pointer loop and
+# silently click somewhere else.
+if self.capabilities.supports_absolute_pointer and not has_absolute_pointer(self._control):
+    return ActionResult(
+        False,
+        "tap_abs",
+        "absolute_unavailable",
+        "capabilities claim an absolute pointer report but the"
+        " control has no mouse_move_abs/mouse_click_abs",
+    )
 ```
 
 **不要**在这一批里加"要求预检但没有检测器就拒绝"——那会破坏 `test_hid_sink.py` 里
@@ -390,8 +404,8 @@ CapabilitySet:
 ```python
 supports_absolute_tap: bool
 supports_relative_pointer: bool
-supports_absolute_pointer: bool      # 新增：一步到点的 HID 绝对报告
-requires_pointer_precheck: bool      # 由上面两行推导
+supports_absolute_pointer: bool  # 新增：一步到点的 HID 绝对报告
+requires_pointer_precheck: bool  # 由上面两行推导
 supports_text_input: bool
 ```
 

@@ -20,9 +20,7 @@ from artemis.grounding.dataset import (
     score_samples,
 )
 
-LOCATE = (
-    "LocateAnything http://127.0.0.1:7861 'Chrome 标签栏空白处' -> [500, 44] in 5860 ms"
-)
+LOCATE = "LocateAnything http://127.0.0.1:7861 'Chrome 标签栏空白处' -> [500, 44] in 5860 ms"
 
 
 def _schema(con: sqlite3.Connection) -> None:
@@ -141,10 +139,10 @@ def test_the_score_costs_override_distance_and_no_effect(tmp_path):
     summary = score_samples(samples, max_shift_px=120)
 
     assert summary["with_locator"] == 1
-    assert summary["override_rate"] == 1.0            # locator moved the point at all
-    assert summary["large_shift_rate"] == 1.0         # 415 px > 120
-    assert summary["failure_rate"] == 1.0             # the action failed
-    assert summary["score"] == 0.0                    # 100 - 60 - 40
+    assert summary["override_rate"] == 1.0  # locator moved the point at all
+    assert summary["large_shift_rate"] == 1.0  # 415 px > 120
+    assert summary["failure_rate"] == 1.0  # the action failed
+    assert summary["score"] == 0.0  # 100 - 60 - 40
     assert summary["failures"][0]["locator_point"] == [500, 44]
 
 

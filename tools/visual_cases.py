@@ -141,20 +141,43 @@ def auto_case(session: str, step: int) -> dict:
         "tag": f"{'input' if kind == 'input' else 'click'} · step {step}",
         "head": head,
         "chips": [
-            {"label": "动作", "value": "success" if record["payload"].get("success") else "failed",
-             "tone": "ok" if record["payload"].get("success") else "bad"},
+            {
+                "label": "动作",
+                "value": "success" if record["payload"].get("success") else "failed",
+                "tone": "ok" if record["payload"].get("success") else "bad",
+            },
             {"label": "text_appeared", "value": str(ok), "tone": _tone(ok)},
-            {"label": "box", "value": "有" if box else "无（用横带）", "tone": "ok" if box else "bad"},
+            {
+                "label": "box",
+                "value": "有" if box else "无（用横带）",
+                "tone": "ok" if box else "bad",
+            },
         ],
         "shots": [
-            {"label": "before · 动作前", "path": str(before), "tone": "before",
-             "annotate": {"crop": [40, max(0, band_y - 30), 690, band_y + 40], "width": 1400}},
-            {"label": "after · 动作后（断言比较的就是它）", "path": str(after), "tone": "after",
-             "annotate": {"crop": [40, max(0, band_y - 30), 690, band_y + 40], "width": 1400}},
-            {"label": "断言实际裁剪的区域（橙框）" + ("" if box else "：这是全宽横带，不是输入框"),
-             "path": str(after), "tone": "before",
-             "annotate": {"band_y": band_y, "box": box, "until": max(170, band_y + 90),
-                          "dots": [[int(coords[0]), band_y, "#1e5adc", "point"]]}},
+            {
+                "label": "before · 动作前",
+                "path": str(before),
+                "tone": "before",
+                "annotate": {"crop": [40, max(0, band_y - 30), 690, band_y + 40], "width": 1400},
+            },
+            {
+                "label": "after · 动作后（断言比较的就是它）",
+                "path": str(after),
+                "tone": "after",
+                "annotate": {"crop": [40, max(0, band_y - 30), 690, band_y + 40], "width": 1400},
+            },
+            {
+                "label": "断言实际裁剪的区域（橙框）"
+                + ("" if box else "：这是全宽横带，不是输入框"),
+                "path": str(after),
+                "tone": "before",
+                "annotate": {
+                    "band_y": band_y,
+                    "box": box,
+                    "until": max(170, band_y + 90),
+                    "dots": [[int(coords[0]), band_y, "#1e5adc", "point"]],
+                },
+            },
         ],
         "why": (
             f"OCR 读到：<code>{evidence.get('ocr_text', '—')}</code><br>"
@@ -189,7 +212,9 @@ def preset_m3(session: str) -> dict:
         ),
         "cases": [
             {
-                "n": "①", "tone": "bad", "tag": "断言漏判 · 假阴性",
+                "n": "①",
+                "tone": "bad",
+                "tag": "断言漏判 · 假阴性",
                 "head": "地址栏里确实写进了 <code>https://example.com</code>，断言却说没出现",
                 "chips": [
                     {"label": "断言 text_appeared", "value": "False", "tone": "bad"},
@@ -197,14 +222,28 @@ def preset_m3(session: str) -> dict:
                     {"label": "地址栏内容", "value": "https://example.com", "tone": "ok"},
                 ],
                 "shots": [
-                    {"label": "before · 动作前（内容是拼多多商品页 URL）", "path": str(b5), "tone": "before",
-                     "annotate": {"crop": field, "width": 1400}},
-                    {"label": "after · 动作后（同一区域已是 example.com）", "path": str(a5), "tone": "after",
-                     "annotate": {"crop": field, "width": 1400}},
-                    {"label": "断言真正裁剪的横带（橙框）：标签栏 + 书签栏 + 地址栏 + 下拉建议 全在一张图里",
-                     "path": str(a5), "tone": "before",
-                     "annotate": {"band_y": 90, "until": 170,
-                                  "dots": [[500, 90, "#1e5adc", "point"]]}},
+                    {
+                        "label": "before · 动作前（内容是拼多多商品页 URL）",
+                        "path": str(b5),
+                        "tone": "before",
+                        "annotate": {"crop": field, "width": 1400},
+                    },
+                    {
+                        "label": "after · 动作后（同一区域已是 example.com）",
+                        "path": str(a5),
+                        "tone": "after",
+                        "annotate": {"crop": field, "width": 1400},
+                    },
+                    {
+                        "label": "断言真正裁剪的横带（橙框）：标签栏 + 书签栏 + 地址栏 + 下拉建议 全在一张图里",
+                        "path": str(a5),
+                        "tone": "before",
+                        "annotate": {
+                            "band_y": 90,
+                            "until": 170,
+                            "dots": [[500, 90, "#1e5adc", "point"]],
+                        },
+                    },
                 ],
                 "why": (
                     "裁的是「全屏宽 × y±60 网格」。OCR 把书签栏的 15 个名字和地址栏内容拼成一串，"
@@ -213,19 +252,33 @@ def preset_m3(session: str) -> dict:
                 "ref": f"session {session[:8]} · step 5 · 输入 #1 · after 帧 = step 6 的 pre",
             },
             {
-                "n": "②", "tone": "bad", "tag": "断言误判 · 假阳性",
+                "n": "②",
+                "tone": "bad",
+                "tag": "断言误判 · 假阳性",
                 "head": "动作在「聚焦」就失败了，断言却说文字出现了——因为字段里本来就有",
                 "chips": [
                     {"label": "focus tap", "value": "no_effect 失败", "tone": "bad"},
                     {"label": "断言 text_appeared", "value": "True（错）", "tone": "bad"},
                 ],
                 "shots": [
-                    {"label": "before · 动作前，字段里已经是这个 URL", "path": str(b16), "tone": "before",
-                     "annotate": {"crop": field, "width": 1400}},
-                    {"label": "after · 动作后，一字未变", "path": str(a16), "tone": "after",
-                     "annotate": {"crop": field, "width": 1400}},
-                    {"label": "判据只看 after 帧：<code>_text_appeared(assertion, after, ocr)</code>，没有 before 基线",
-                     "path": str(a16), "tone": "before", "annotate": {"band_y": 86, "until": 170}},
+                    {
+                        "label": "before · 动作前，字段里已经是这个 URL",
+                        "path": str(b16),
+                        "tone": "before",
+                        "annotate": {"crop": field, "width": 1400},
+                    },
+                    {
+                        "label": "after · 动作后，一字未变",
+                        "path": str(a16),
+                        "tone": "after",
+                        "annotate": {"crop": field, "width": 1400},
+                    },
+                    {
+                        "label": "判据只看 after 帧：<code>_text_appeared(assertion, after, ocr)</code>，没有 before 基线",
+                        "path": str(a16),
+                        "tone": "before",
+                        "annotate": {"band_y": 86, "until": 170},
+                    },
                 ],
                 "why": (
                     "名字叫 appeared，语义其实是 present。只要文本在动作前就存在，"
@@ -234,37 +287,64 @@ def preset_m3(session: str) -> dict:
                 "ref": f"session {session[:8]} · step 17 · 输入 #5",
             },
             {
-                "n": "③", "tone": "warn", "tag": "结论对 · 理由错",
+                "n": "③",
+                "tone": "warn",
+                "tag": "结论对 · 理由错",
                 "head": "判 True，但依据是横带里「出现过」example.com",
                 "chips": [
                     {"label": "动作", "value": "success", "tone": "ok"},
                     {"label": "断言 text_appeared", "value": "True（碰巧）", "tone": "warn"},
                 ],
                 "shots": [
-                    {"label": "before", "path": str(b30), "tone": "before",
-                     "annotate": {"crop": field, "width": 1400}},
-                    {"label": "after", "path": str(a30), "tone": "after",
-                     "annotate": {"crop": field, "width": 1400}},
-                    {"label": "example.com 在这一条横带里出现在三处：地址栏、下拉建议、页面标题",
-                     "path": str(a30), "tone": "before", "annotate": {"band_y": 89, "until": 170}},
+                    {
+                        "label": "before",
+                        "path": str(b30),
+                        "tone": "before",
+                        "annotate": {"crop": field, "width": 1400},
+                    },
+                    {
+                        "label": "after",
+                        "path": str(a30),
+                        "tone": "after",
+                        "annotate": {"crop": field, "width": 1400},
+                    },
+                    {
+                        "label": "example.com 在这一条横带里出现在三处：地址栏、下拉建议、页面标题",
+                        "path": str(a30),
+                        "tone": "before",
+                        "annotate": {"band_y": 89, "until": 170},
+                    },
                 ],
                 "why": "这种 True 不可复用：同一判据在下拉建议里命中，就会把失败的动作判成功（见 ②）。",
                 "ref": f"session {session[:8]} · step 30 · 输入 #10",
             },
             {
-                "n": "④", "tone": "bad", "tag": "grounding 框错",
+                "n": "④",
+                "tone": "bad",
+                "tag": "grounding 框错",
                 "head": "有了 <code>target_box</code>，却把工具栏 + 下拉框一起圈了进来",
                 "chips": [
                     {"label": "框高", "value": "148 网格（地址栏约 20）", "tone": "bad"},
                     {"label": "框内 OCR", "value": "读到页面搜索框里的 URL", "tone": "bad"},
                 ],
                 "shots": [
-                    {"label": "整帧上部：<span style='color:#00aa00'>绿框</span>= grounding 给的框，"
-                              "<span style='color:#006eff'>蓝虚线</span>= 地址栏应在的范围",
-                     "path": str(a38), "tone": "before",
-                     "annotate": {"box": [88, 74, 866, 222], "ideal": [20, 78, 700, 108], "until": 250}},
-                    {"label": "框内裁剪：OCR 取到的第一段与本次键入无关", "path": str(a38), "tone": "after",
-                     "annotate": {"crop": [88, 74, 866, 222], "width": 1400}},
+                    {
+                        "label": "整帧上部：<span style='color:#00aa00'>绿框</span>= grounding 给的框，"
+                        "<span style='color:#006eff'>蓝虚线</span>= 地址栏应在的范围",
+                        "path": str(a38),
+                        "tone": "before",
+                        "annotate": {
+                            "box": [88, 74, 866, 222],
+                            "ideal": [20, 78, 700, 108],
+                            "until": 250,
+                        },
+                    },
+                    {
+                        "label": "框内裁剪：OCR 取到的第一段与本次键入无关",
+                        "path": str(a38),
+                        "tone": "after",
+                        "annotate": {"crop": [88, 74, 866, 222], "width": 1400},
+                    },
                 ],
                 "why": (
                     "框高 148 网格 ≈ 160 px，地址栏只有 ~32 px。框里同时含<b>地址栏、书签栏、以及 Google "
@@ -274,20 +354,30 @@ def preset_m3(session: str) -> dict:
                 "ref": f"session {session[:8]} · step 38 · 输入 #13 · locate 1501 ms",
             },
             {
-                "n": "⑤", "tone": "bad", "tag": "同一描述 · 定位抖动",
+                "n": "⑤",
+                "tone": "bad",
+                "tag": "同一描述 · 定位抖动",
                 "head": "「Chrome 地址栏」8 次调用给出 5 个高度：89 / 132 / 215 / 216 / 251",
                 "chips": [
                     {"label": "正确", "value": "y ≈ 89（绿）", "tone": "ok"},
                     {"label": "多数结果", "value": "132–251（书签栏 / 页面区）", "tone": "bad"},
                 ],
                 "shots": [
-                    {"label": "同一帧叠加历史定位点（绿 = 正确，红 = 偏掉的）", "path": str(a5b), "tone": "before",
-                     "annotate": {"band_y": 90, "until": 320, "dots": [
-                         [489, 89, "#15803d", "y=89"],
-                         [476, 132, "#c81e1e", "y=132"],
-                         [475, 215, "#c81e1e", "y=215"],
-                         [476, 251, "#c81e1e", "y=251"],
-                     ]}},
+                    {
+                        "label": "同一帧叠加历史定位点（绿 = 正确，红 = 偏掉的）",
+                        "path": str(a5b),
+                        "tone": "before",
+                        "annotate": {
+                            "band_y": 90,
+                            "until": 320,
+                            "dots": [
+                                [489, 89, "#15803d", "y=89"],
+                                [476, 132, "#c81e1e", "y=132"],
+                                [475, 215, "#c81e1e", "y=215"],
+                                [476, 251, "#c81e1e", "y=251"],
+                            ],
+                        },
+                    },
                 ],
                 "why": (
                     "描述太泛，带书签栏/侧栏/DevTools 的帧会被解读成不同区域；派发点跟着抖动，"
@@ -296,17 +386,27 @@ def preset_m3(session: str) -> dict:
                 "ref": f"session {session[:8]} · locate 日志 46 次",
             },
             {
-                "n": "⑥", "tone": "ok", "tag": "对照 · 框对了就判得对",
+                "n": "⑥",
+                "tone": "ok",
+                "tag": "对照 · 框对了就判得对",
                 "head": "同一判据、同一份代码：框准确时，裁剪里只有字段内容",
                 "chips": [
                     {"label": "动作", "value": "失败 no_effect", "tone": "bad"},
                     {"label": "断言 text_appeared", "value": "False（正确）", "tone": "ok"},
                 ],
                 "shots": [
-                    {"label": "整帧上部：框只覆盖地址栏", "path": str(b4), "tone": "before",
-                     "annotate": {"band_y": 243, "box": [262, 228, 665, 258], "until": 330}},
-                    {"label": "框内裁剪：只有 CS5265（字段原值）", "path": str(b4), "tone": "after",
-                     "annotate": {"crop": [262, 228, 665, 258], "width": 1400}},
+                    {
+                        "label": "整帧上部：框只覆盖地址栏",
+                        "path": str(b4),
+                        "tone": "before",
+                        "annotate": {"band_y": 243, "box": [262, 228, 665, 258], "until": 330},
+                    },
+                    {
+                        "label": "框内裁剪：只有 CS5265（字段原值）",
+                        "path": str(b4),
+                        "tone": "after",
+                        "annotate": {"crop": [262, 228, 665, 258], "width": 1400},
+                    },
                 ],
                 "why": "问题不在判据写法，而在「框从哪来」。框准 → 裁剪只含字段 → 判定可信。",
                 "ref": "session 3e9aa155 · M1 step 4",
@@ -319,7 +419,9 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="visual problem cases for this repo's traces")
     parser.add_argument("--session", required=True, help="session id or prefix")
     parser.add_argument("--step", type=int, help="render one step as a case")
-    parser.add_argument("--preset", choices=["m3"], help="a curated, reproducible multi-case report")
+    parser.add_argument(
+        "--preset", choices=["m3"], help="a curated, reproducible multi-case report"
+    )
     parser.add_argument("--out", help="write the rendered HTML here")
     parser.add_argument("--spec-out", help="write the case spec JSON here (no render)")
     args = parser.parse_args()
@@ -327,13 +429,18 @@ def main() -> int:
     if args.preset == "m3":
         spec = preset_m3(args.session)
     elif args.step is not None:
-        spec = {"title": "视觉问题案例", "subtitle": f"session {args.session[:8]} · step {args.step}",
-                "cases": [auto_case(args.session, args.step)]}
+        spec = {
+            "title": "视觉问题案例",
+            "subtitle": f"session {args.session[:8]} · step {args.step}",
+            "cases": [auto_case(args.session, args.step)],
+        }
     else:
         parser.error("--step or --preset is required")
 
     if args.spec_out:
-        Path(args.spec_out).write_text(json.dumps(spec, ensure_ascii=False, indent=2), encoding="utf-8")
+        Path(args.spec_out).write_text(
+            json.dumps(spec, ensure_ascii=False, indent=2), encoding="utf-8"
+        )
         print(f"wrote spec {args.spec_out} ({len(spec['cases'])} case(s))")
         return 0
     if not args.out:

@@ -60,7 +60,10 @@ BINDINGS: dict[str, tuple[str, str]] = {
     ),
     # reflex Protocol contracts are exercised by their own adapter suites
     "Capture": ("artemis.reflex.capture:UvcCapture", "tests/unit/reflex/test_capture_uvc.py"),
-    "Control": ("artemis.adapters.legacy_control:Esp32HidControl", "tests/unit/reflex/test_control_esp32.py"),
+    "Control": (
+        "artemis.adapters.legacy_control:Esp32HidControl",
+        "tests/unit/reflex/test_control_esp32.py",
+    ),
 }
 
 

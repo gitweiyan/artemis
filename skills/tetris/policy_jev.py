@@ -230,7 +230,13 @@ def decide(state, calibration):
                     if _last["turn_wait"] >= ROTATE_SETTLE_FRAMES:
                         _last["turn_wait"] = 0
                         return _turning_action(
-                            placement, state, counters, mode, _last.get("source") or "jev", taps, cal
+                            placement,
+                            state,
+                            counters,
+                            mode,
+                            _last.get("source") or "jev",
+                            taps,
+                            cal,
                         )
                     return _settling_action(placement, state, counters, mode)
                 # The mask changed: the animation is progressing; keep waiting.

@@ -143,9 +143,9 @@ def test_phase_boundaries_are_multiples_of_the_target_width():
     from artemis.reflex.motion import MotionConfig, Phase, choose_phase
 
     cfg = MotionConfig(target_width_px=100.0)
-    assert choose_phase(500, cfg) is Phase.BALLISTIC   # > 4W
-    assert choose_phase(400, cfg) is Phase.APPROACH    # 4W is not ballistic
-    assert choose_phase(150, cfg) is Phase.APPROACH    # 1.5W is not fine
+    assert choose_phase(500, cfg) is Phase.BALLISTIC  # > 4W
+    assert choose_phase(400, cfg) is Phase.APPROACH  # 4W is not ballistic
+    assert choose_phase(150, cfg) is Phase.APPROACH  # 1.5W is not fine
     assert choose_phase(149, cfg) is Phase.FINE
 
 
@@ -160,8 +160,8 @@ def test_update_retunes_only_the_phase_that_moved():
     from artemis.reflex.motion import MotionCalibration, Phase
 
     cal = MotionCalibration((2.0, 2.0), ema=0.5)
-    cal.update(Phase.FINE, (10, 0), (20.0, 0.0))   # measured 2.0 -> unchanged
-    cal.update(Phase.FINE, (10, 0), (40.0, 0.0))   # measured 4.0 -> 3.0 after EMA
+    cal.update(Phase.FINE, (10, 0), (20.0, 0.0))  # measured 2.0 -> unchanged
+    cal.update(Phase.FINE, (10, 0), (40.0, 0.0))  # measured 4.0 -> 3.0 after EMA
     assert cal.gain(Phase.FINE) == pytest.approx((3.0, 2.0))
     assert cal.gain(Phase.BALLISTIC) == pytest.approx((2.0, 2.0))
 
@@ -170,7 +170,7 @@ def test_a_zero_unit_axis_keeps_its_gain_and_gains_stay_in_the_plausible_band():
     from artemis.reflex.motion import MotionCalibration, Phase
 
     cal = MotionCalibration((2.0, 2.0), ema=1.0)
-    cal.update(Phase.FINE, (0, 10), (0.0, 1.0))    # zero-unit axis: no ratio to learn
+    cal.update(Phase.FINE, (0, 10), (0.0, 1.0))  # zero-unit axis: no ratio to learn
     assert cal.gain(Phase.FINE)[0] == pytest.approx(2.0)
     for _ in range(50):
         cal.update(Phase.FINE, (10, 10), (10_000.0, 10_000.0))
@@ -413,11 +413,14 @@ git commit -m "feat(reflex): observe the pointer in the motion corridor first"
 ```python
 def test_failed_and_successful_taps_expose_the_motion_counts():
     pointer = SimpleNamespace(x=0.5, y=0.25, confidence=0.9)
-    motion = SimpleNamespace(segments=3, observations=2, phases=["ballistic", "approach"],
-                             prediction_error_px=6.5, global_recoveries=0)
-    controller = FakeController(
-        TapResult(True, 1, pointer, 3.0, "ok", motion=motion)
+    motion = SimpleNamespace(
+        segments=3,
+        observations=2,
+        phases=["ballistic", "approach"],
+        prediction_error_px=6.5,
+        global_recoveries=0,
     )
+    controller = FakeController(TapResult(True, 1, pointer, 3.0, "ok", motion=motion))
     sink = HidControlSink(FakeSession(), controller)
 
     result = asyncio.run(sink.tap_abs(540, 1200))

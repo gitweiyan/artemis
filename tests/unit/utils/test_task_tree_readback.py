@@ -50,7 +50,13 @@ def test_a_refused_input_says_so_on_its_own_line():
 
 def test_an_unknown_read_needs_no_alarm():
     text = render_step_replay(
-        _step({"state": "unknown", "reason": "input still being composed", "control_decision": "continue"})
+        _step(
+            {
+                "state": "unknown",
+                "reason": "input still being composed",
+                "control_decision": "continue",
+            }
+        )
     )
 
     assert "[Readback]: unknown — input still being composed" in text

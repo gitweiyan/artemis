@@ -259,7 +259,9 @@ def build_dataset(
                     used.add(index)
 
                 step = steps.get((session_id, action_row["step_id"]))
-                image_name = str(step["pre_image_name"]) if step and step["pre_image_name"] else None
+                image_name = (
+                    str(step["pre_image_name"]) if step and step["pre_image_name"] else None
+                )
                 image_rel = None
                 source_image = _image_path(db_path.parent / "images", image_name)
                 if source_image is not None:
@@ -286,10 +288,14 @@ def build_dataset(
                     dispatched_px=dispatched,
                     grid=grid,
                     success=bool(payload.get("success", False)),
-                    incident=str(result.get("incident")) if isinstance(result, dict) and result.get("incident") else None,
+                    incident=str(result.get("incident"))
+                    if isinstance(result, dict) and result.get("incident")
+                    else None,
                     crop_change=float(crop) if isinstance(crop, (int, float)) else None,
                     image=image_rel,
-                    distance_px=distance_px(llm_point, locator_point, grid) if locator_point else None,
+                    distance_px=distance_px(llm_point, locator_point, grid)
+                    if locator_point
+                    else None,
                     substituted=bool(
                         dispatched is not None
                         and distance_px(

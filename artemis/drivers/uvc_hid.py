@@ -418,7 +418,9 @@ class UvcHidDriver(BaseDeviceDriver):
         result = await move(nx, ny)
         return bool(getattr(result, "ok", False))
 
-    async def _wheel_scroll(self, start_px: tuple[int, int], dy_px: int, duration_ms: int, scroll) -> bool:
+    async def _wheel_scroll(
+        self, start_px: tuple[int, int], dy_px: int, duration_ms: int, scroll
+    ) -> bool:
         """Place the pointer on the content, then turn the swipe's delta into wheel ticks.
 
         A HID wheel scrolls the window **under the pointer**, so the gesture's start
@@ -443,7 +445,9 @@ class UvcHidDriver(BaseDeviceDriver):
             return False
         placed = await self._place_pointer(sink, start_px)
         if not placed:
-            logger.warning("Scroll: could not place the pointer on the target; ticks may land elsewhere")
+            logger.warning(
+                "Scroll: could not place the pointer on the target; ticks may land elsewhere"
+            )
         chunks = min(ticks, 12)
         per_chunk, remainder = divmod(ticks, chunks)
         pause = max(0.0, duration_ms) / 1000.0 / max(1, chunks)

@@ -831,13 +831,9 @@ class Esp32HidControl(Control):
         hold_min, hold_max = ESP32_DCLICK_HOLD_RANGE
         gap_min, gap_max = ESP32_DCLICK_GAP_RANGE
         if not hold_min <= hold_ms <= hold_max:
-            raise ValueError(
-                f"adclick hold_ms must be {hold_min}..{hold_max}, got {hold_ms}"
-            )
+            raise ValueError(f"adclick hold_ms must be {hold_min}..{hold_max}, got {hold_ms}")
         if not gap_min <= gap_ms <= gap_max:
-            raise ValueError(
-                f"adclick gap_ms must be {gap_min}..{gap_max}, got {gap_ms}"
-            )
+            raise ValueError(f"adclick gap_ms must be {gap_min}..{gap_max}, got {gap_ms}")
         return self._timed(f"adclick {hold_ms} {gap_ms}")
 
     def mouse_home(self) -> float:

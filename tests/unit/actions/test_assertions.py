@@ -100,7 +100,9 @@ def test_text_appeared_answers_unknown_without_ocr():
 def test_overlay_absent_fails_when_a_flat_sheet_covers_the_box():
     def content(draw):  # a text-heavy field, not a flat sheet
         for index in range(6):
-            draw.rectangle((8, 6 + index * 15, 190 - index * 20, 12 + index * 15), fill=(40, 40, 40))
+            draw.rectangle(
+                (8, 6 + index * 15, 190 - index * 20, 12 + index * 15), fill=(40, 40, 40)
+            )
 
     before = _png(draw=content)
     after = _png(colour=250)
@@ -143,7 +145,11 @@ def test_a_click_owes_a_region_change_around_its_target():
 
 def test_input_text_owes_the_payload_appearing_in_the_field():
     assertions = infer_assertions(
-        {"action": "input_text", "normalized_coordinates": [438, 105], "text": "AirPods Pro\nignored"}
+        {
+            "action": "input_text",
+            "normalized_coordinates": [438, 105],
+            "text": "AirPods Pro\nignored",
+        }
     )
 
     assert [a.kind for a in assertions] == ["caret_visible", "text_appeared"]
@@ -210,7 +216,9 @@ def test_a_visible_caret_is_enough_on_a_single_frame():
 def test_an_empty_field_is_unknown_not_unfocused():
     """A caret blinks; a frame taken in its dark phase must not read as "not focused"."""
 
-    result = evaluate(Assertion("caret_visible", box=(0, 0, 500, 500)), before=_png(size=(400, 100)))
+    result = evaluate(
+        Assertion("caret_visible", box=(0, 0, 500, 500)), before=_png(size=(400, 100))
+    )
 
     assert result.ok is None
     assert "dark phase" in result.evidence["reason"]

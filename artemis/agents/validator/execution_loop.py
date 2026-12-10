@@ -504,7 +504,12 @@ def readback_control_enabled(env: dict[str, str] | None = None) -> bool:
 
 def readback_state_enabled(env: dict[str, str] | None = None) -> bool:
     source = os.environ if env is None else env
-    return str(source.get(ENV_READBACK_VERDICT_STATE) or "").strip().lower() in {"1", "true", "on", "yes"}
+    return str(source.get(ENV_READBACK_VERDICT_STATE) or "").strip().lower() in {
+        "1",
+        "true",
+        "on",
+        "yes",
+    }
 
 
 def _readback_stop_reason(outcome: "_ActionOutcome") -> str | None:
@@ -523,7 +528,9 @@ def _readback_stop_reason(outcome: "_ActionOutcome") -> str | None:
     return f"readback {readback.get('state')}: {readback.get('reason') or 'field not confirmed'}"
 
 
-def _build_verification_incident(ctx, state: State, outcome: "_ActionOutcome", *, index: int, total: int) -> dict:
+def _build_verification_incident(
+    ctx, state: State, outcome: "_ActionOutcome", *, index: int, total: int
+) -> dict:
     """The Operator-facing incident for "dispatched, but the field does not hold the payload"."""
 
     from artemis.agents.validator.categories import ValidationErrorCategory
@@ -746,10 +753,14 @@ async def _process_action(
 
     if not outcome.success:
         degradations.record(
-            getattr(node, "ctx", None), degradations.ACTION_FAILED, f"{action_name}: {outcome.error_msg}"
+            getattr(node, "ctx", None),
+            degradations.ACTION_FAILED,
+            f"{action_name}: {outcome.error_msg}",
         )
         logger.info("Action failed, capturing failure screenshot...")
-        outcome.post_screenshot_b64 = await _capture_live_screenshot(_observation_port(node), "failure screenshot")
+        outcome.post_screenshot_b64 = await _capture_live_screenshot(
+            _observation_port(node), "failure screenshot"
+        )
 
     # Enrich the executed action record
     if len(attempts_log) > 1 or not outcome.success:
@@ -1174,7 +1185,12 @@ async def run_validation_loop(node, state: State) -> dict:
 
         try:
             outcome = await _process_action(
-                node, state, session, action_item, action_name, last_screenshot_b64,
+                node,
+                state,
+                session,
+                action_item,
+                action_name,
+                last_screenshot_b64,
                 burst=action_burst,
             )
             success = outcome.success
@@ -1244,7 +1260,8 @@ async def run_validation_loop(node, state: State) -> dict:
     report = {
         "execution": execution,
         "status": "dispatched" if success else "failed",
-        "control_decision": "stop_and_review" if abort_reason and abort_reason.startswith("readback")
+        "control_decision": "stop_and_review"
+        if abort_reason and abort_reason.startswith("readback")
         else "continue",
         "burst": burst,
         "incident": incident,

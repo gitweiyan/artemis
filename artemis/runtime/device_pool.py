@@ -505,8 +505,7 @@ def resolve_target(
         return DevicePlatform.MACOS, serial or MACOS_DEVICE_ID
     if requested != DevicePlatform.ANDROID.value:
         raise ValueError(
-            f"Unsupported device platform: {requested!r}"
-            " (use 'android', 'ios' or 'macos')"
+            f"Unsupported device platform: {requested!r} (use 'android', 'ios' or 'macos')"
         )
 
     device_id = serial

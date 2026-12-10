@@ -29,6 +29,7 @@ from PIL import Image, ImageChops, ImageStat
 
 # --- detector ------------------------------------------------------------------------
 
+
 def _crop(frame: Image.Image, box: tuple[int, int, int, int]) -> Image.Image:
     return frame.convert("L").crop(box)
 
@@ -60,7 +61,11 @@ def caret_columns(
             x += 1
             continue
         start, polarity = x, column_mean[x] > baseline
-        while x < width and abs(column_mean[x] - baseline) >= min_contrast and (column_mean[x] > baseline) == polarity:
+        while (
+            x < width
+            and abs(column_mean[x] - baseline) >= min_contrast
+            and (column_mean[x] > baseline) == polarity
+        ):
             x += 1
         end = x - 1
         if end - start + 1 > max_width:
@@ -109,6 +114,7 @@ def detect_sequence(frames: list[Path], box: tuple[int, int, int, int]) -> dict:
 
 
 # --- capture -------------------------------------------------------------------------
+
 
 def _stream():
     from artemis.adapters.uvc import UvcStream
@@ -169,7 +175,11 @@ def record(out_dir: str, seconds: float, interval: float, box: str | None) -> in
         hashes.append(hashlib.sha1(frame.image).hexdigest()[:8])
         index += 1
         time.sleep(interval)
-    print(json.dumps({"dir": str(out), "frames": index, "unique": len(set(hashes))}, ensure_ascii=False))
+    print(
+        json.dumps(
+            {"dir": str(out), "frames": index, "unique": len(set(hashes))}, ensure_ascii=False
+        )
+    )
     return 0
 
 

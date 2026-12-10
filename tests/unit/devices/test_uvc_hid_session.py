@@ -407,9 +407,7 @@ def test_an_absolute_rig_does_not_move_the_pointer_when_connecting():
     from artemis.devices.uvc_hid import DESKTOP_POLICY
 
     control = Absolute()
-    session = build_uvc_hid_session(
-        Capture(), control, rig=_rig(), policy=DESKTOP_POLICY, env={}
-    )
+    session = build_uvc_hid_session(Capture(), control, rig=_rig(), policy=DESKTOP_POLICY, env={})
 
     session.adapter_state["pointer"].connect()
 

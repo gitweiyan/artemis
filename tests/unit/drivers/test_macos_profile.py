@@ -162,6 +162,7 @@ def test_an_invalid_crop_is_a_configuration_error():
             {"ARTEMIS_ESP32_PORT": "/dev/x", "ARTEMIS_UVC_CROP": "10,20,5,30"}
         )
 
+
 @pytest.fixture(autouse=True)
 def _restore_process_env():
     """The macOS builder publishes rig defaults into ``os.environ``; undo them here."""

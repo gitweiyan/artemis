@@ -117,7 +117,10 @@ class Assertion:
             if right <= left or bottom <= top:
                 raise ValueError(f"box must have positive area, got {self.box!r}")
             object.__setattr__(self, "box", (left, top, right, bottom))
-        if kind in ("region_changed", "text_appeared", "overlay_absent", "caret_visible") and self.box is None:
+        if (
+            kind in ("region_changed", "text_appeared", "overlay_absent", "caret_visible")
+            and self.box is None
+        ):
             raise ValueError(f"{kind} needs a box")
         if self.match not in MATCH_MODES:
             raise ValueError(f"unknown match mode {self.match!r}; use one of {MATCH_MODES}")
@@ -177,7 +180,9 @@ def _flattest_share(image: Image.Image, tolerance: int = DEFAULT_FLAT_TOLERANCE)
     return near / len(values)
 
 
-def _region_changed(assertion: Assertion, before: bytes | None, after: bytes | None) -> AssertionResult:
+def _region_changed(
+    assertion: Assertion, before: bytes | None, after: bytes | None
+) -> AssertionResult:
     if before is None or after is None:
         return AssertionResult(assertion.kind, None, {"reason": "no before/after frame"})
     a, b = _crop(before, assertion.box), _crop(after, assertion.box)
@@ -243,13 +248,13 @@ def _text_appeared(
         found = False
     elif assertion.match == "full":
         found = squashed == wanted or (
-            squashed.startswith(wanted) and _tail_is_noise(squashed[len(wanted):])
+            squashed.startswith(wanted) and _tail_is_noise(squashed[len(wanted) :])
         )
     else:
         # Append mode: the field may hold a prefix, but never a longer word
         # ("AirPods Pro Max" must not pass for "AirPods Pro"; an OCR artefact may).
         index = squashed.rfind(wanted)
-        found = index >= 0 and _tail_is_noise(squashed[index + len(wanted):])
+        found = index >= 0 and _tail_is_noise(squashed[index + len(wanted) :])
     return AssertionResult(
         assertion.kind,
         found,
@@ -257,7 +262,9 @@ def _text_appeared(
     )
 
 
-def _overlay_absent(assertion: Assertion, before: bytes | None, after: bytes | None) -> AssertionResult:
+def _overlay_absent(
+    assertion: Assertion, before: bytes | None, after: bytes | None
+) -> AssertionResult:
     """A modal is "a large flat block that was not in the box before".
 
     Deliberately crude: a permission sheet, a login wall, and a cookie banner all read as
@@ -373,7 +380,9 @@ ASSERTION_RULES: dict[str, AssertionRule] = {
     # Typing owes two claims: the field took focus (a caret is visible) and the payload
     # arrived. The caret half is a *single frame* read (2026-11-24: one frame is enough —
     # seeing a caret is already a positive answer).
-    "input_text": AssertionRule("input_text", ("caret_visible", "text_appeared"), ("target", "text")),
+    "input_text": AssertionRule(
+        "input_text", ("caret_visible", "text_appeared"), ("target", "text")
+    ),
     "focus_and_input_text": AssertionRule(
         "focus_and_input_text", ("caret_visible", "text_appeared"), ("target", "text")
     ),

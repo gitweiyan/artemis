@@ -625,9 +625,9 @@ def test_url_punctuation_is_typed_by_usage_not_dropped(esp32):
     control.type_text("a/b:c")
     assert recorder.lines == [
         "type a\n",
-        "key 56\n",          # '/'
+        "key 56\n",  # '/'
         "type b\n",
-        "keymod 2 51\n",     # Shift+';' = ':'
+        "keymod 2 51\n",  # Shift+';' = ':'
         "type c\n",
     ]
 

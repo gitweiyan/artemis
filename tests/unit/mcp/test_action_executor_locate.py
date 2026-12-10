@@ -180,7 +180,7 @@ def test_the_mcp_path_also_keeps_a_box_whose_centre_is_the_model_point(tmp_path,
 def test_the_mcp_path_drops_a_box_from_an_expired_resolution(tmp_path, monkeypatch):
     monkeypatch.setenv("ARTEMIS_IOS_LOCATE_URL", "http://127.0.0.1:7862")
     executor = _executor()
-    locator = _FakeLocator((0.5, 0.5))          # 重新定位成功，但没有有效 box
+    locator = _FakeLocator((0.5, 0.5))  # 重新定位成功，但没有有效 box
     locator.last_box = None
     locator.last_elapsed_ms = 3.0
     _attach_locator(executor, locator)

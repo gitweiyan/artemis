@@ -22,7 +22,9 @@ from artemis.core.window import ForegroundApp
 
 
 def test_identity_is_the_bundle_not_the_display_name():
-    assert ForegroundApp("com.apple.Safari", "Safari").same_app(ForegroundApp("com.apple.safari", "浏览器"))
+    assert ForegroundApp("com.apple.Safari", "Safari").same_app(
+        ForegroundApp("com.apple.safari", "浏览器")
+    )
     assert not ForegroundApp("com.apple.Safari", "Safari").same_app(
         ForegroundApp("com.apple.Terminal", "Terminal")
     )

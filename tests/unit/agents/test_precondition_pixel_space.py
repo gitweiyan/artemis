@@ -81,7 +81,9 @@ async def test_the_gate_annotates_the_original_frame_at_the_real_target(monkeypa
         return image_bytes
 
     monkeypatch.setattr(visualization, "crop_and_annotate_target", _record)
-    monkeypatch.setattr(precondition_pixel, "_init_llm_and_prompt", lambda *_a, **_k: (object(), "p"))
+    monkeypatch.setattr(
+        precondition_pixel, "_init_llm_and_prompt", lambda *_a, **_k: (object(), "p")
+    )
 
     async def _live(_port):
         return _frame_b64()
