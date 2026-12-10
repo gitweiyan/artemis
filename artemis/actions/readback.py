@@ -344,10 +344,12 @@ def _region_untrusted(
     left, top, right, bottom = box
     point = action_item.get("model_normalized_coordinates")
     if isinstance(point, (list, tuple)) and len(point) == 2:
+        px: float | None
+        py: float | None
         try:
             px, py = float(point[0]), float(point[1])
         except (TypeError, ValueError):
-            px = py = None  # type: ignore[assignment]
+            px = py = None
         if px is not None and py is not None:
             if not (left <= px <= right and top <= py <= bottom):
                 return "the box does not contain the point it came from"

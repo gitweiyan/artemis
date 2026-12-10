@@ -276,7 +276,7 @@ class ReplayManager:
                 ):
                     try:
                         step_data[key] = json.loads(val)
-                    except Exception:
+                    except (TypeError, ValueError):
                         step_data[key] = val
                 else:
                     step_data[key] = val
@@ -300,7 +300,7 @@ class ReplayManager:
                     if key == "payload" and val:
                         try:
                             trace_dict[key] = json.loads(val)
-                        except Exception:
+                        except (TypeError, ValueError):
                             trace_dict[key] = val
                     else:
                         trace_dict[key] = val
@@ -345,7 +345,7 @@ class ReplayManager:
                         if key in ("ocr_result", "ui_tree", "extra_metadata") and val:
                             try:
                                 img_meta[key] = json.loads(val)
-                            except Exception:
+                            except (TypeError, ValueError):
                                 img_meta[key] = val
                         else:
                             img_meta[key] = val
@@ -373,7 +373,7 @@ class ReplayManager:
                         if key in ("ocr_result", "ui_tree", "extra_metadata") and val:
                             try:
                                 img_meta[key] = json.loads(val)
-                            except Exception:
+                            except (TypeError, ValueError):
                                 img_meta[key] = val
                         else:
                             img_meta[key] = val
@@ -514,7 +514,7 @@ class ReplayManager:
         if isinstance(result_str, str):
             try:
                 final_submit_args = json.loads(result_str)
-            except Exception:
+            except (TypeError, ValueError):
                 final_submit_args = {
                     "candidates": [],
                     "fallback_message": result_str,
@@ -684,7 +684,7 @@ class ReplayManager:
                     if isinstance(payload_val, str):
                         try:
                             payload_val = json.loads(payload_val)
-                        except Exception:
+                        except (TypeError, ValueError):
                             payload_val = {}
                     elif not isinstance(payload_val, dict):
                         payload_val = {}

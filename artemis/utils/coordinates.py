@@ -473,7 +473,7 @@ def normalize_step_actions(step_dict: dict[str, Any]) -> dict[str, Any]:
             if isinstance(seq, str):
                 try:
                     seq = json.loads(seq)
-                except Exception:
+                except (TypeError, ValueError):
                     try:
                         import ast
 

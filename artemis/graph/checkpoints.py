@@ -400,7 +400,7 @@ def read_attempt_streams(base_dir: str | Path) -> list[dict]:
                 continue
             try:
                 loaded = json.loads(line)
-            except Exception:
+            except (TypeError, ValueError):
                 logger.warning(f"Skipping malformed check stream line: {line[:120]}")
                 continue
             if isinstance(loaded, dict):

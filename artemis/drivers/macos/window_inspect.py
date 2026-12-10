@@ -87,7 +87,7 @@ def appkit_available() -> bool:
     try:
         import AppKit  # noqa: F401
         import Quartz  # noqa: F401
-    except Exception:  # noqa: BLE001 - a missing framework is an expected answer
+    except ImportError:  # a missing framework is an expected answer
         return False
     return True
 

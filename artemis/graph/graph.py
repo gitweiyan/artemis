@@ -151,7 +151,7 @@ async def execution_check_node(state: State, ctx: ArtemisContext):
             if state.structured_decisions:
                 try:
                     action_taken = json.loads(state.structured_decisions)
-                except Exception as e:
+                except (TypeError, ValueError) as e:
                     logger.warning(f"Failed to parse structured decisions: {e}")
 
             subgoal_hash_val, sub_subgoal_hash = _get_active_subgoal_hashes(ctx)

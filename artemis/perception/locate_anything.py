@@ -202,7 +202,8 @@ class LocateAnythingDetector:
             raw_box = data.get("box_norm")
             if isinstance(raw_box, (list, tuple)) and len(raw_box) == 4:
                 try:
-                    self.last_box = tuple(float(value) / 1000.0 for value in raw_box)  # type: ignore[assignment]
+                    left, top, right, bottom = (float(value) / 1000.0 for value in raw_box)
+                    self.last_box = (left, top, right, bottom)
                 except (TypeError, ValueError):
                     self.last_box = None
             else:

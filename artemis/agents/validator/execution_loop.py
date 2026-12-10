@@ -308,7 +308,7 @@ def _shadow_frame(state: Any, since: float | None = None) -> str | None:
 
         if not shadow_enabled():
             return None
-    except Exception:  # noqa: BLE001 - a missing switch helper means "off"
+    except ImportError:  # a missing switch helper means "off"
         return None
     frame = _post_frame(state, since)
     if frame is None:
@@ -402,7 +402,7 @@ async def _input_readback(
 
         if not readback_enabled():
             return None
-    except Exception:  # noqa: BLE001 - a missing module means "off"
+    except ImportError:  # a missing module means "off"
         return None
     if str(action_name) not in TEXT_INPUT_ACTIONS:
         return None

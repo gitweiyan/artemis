@@ -1824,7 +1824,7 @@ class HistoryChunkManager:
                 continue
             try:
                 band1 = json.loads(raw)
-            except Exception:
+            except (TypeError, ValueError):
                 continue
             chunk.band1 = band1
             chunk.band2 = render_band2(band1)
