@@ -38,6 +38,7 @@ are dispatched through the node so existing test patches keep working.
 
 import asyncio
 import base64
+from collections.abc import Awaitable, Callable
 import os
 from pathlib import Path
 from dataclasses import dataclass
@@ -353,7 +354,8 @@ async def _park_pointer(session: Any) -> bool:
             sink = find(absolute=True)
         except Exception:  # noqa: BLE001 - no absolute sink is a normal platform difference
             sink = None
-    move = getattr(sink, "move_abs", None)
+    # Duck-typed lookup: say what a movable sink really returns, so the await below is typed.
+    move: Callable[..., Awaitable[object]] | None = getattr(sink, "move_abs", None)
     try:
         if callable(move):
             result = await move(*POINTER_PARK_POINT)
