@@ -60,9 +60,10 @@ NOT_COVERED_JOBS = (
     ("frontend", "job", "npm tests and the production build are not run by this script"),
     ("package", "job", "the wheel/sdist build and its smoke test are not run by this script"),
 )
+# Windows is not a CI target (the host runtime is not supported there yet), so it is not a
+# leg this script fails to run; see docs/improvement-backlog.md section 21.
 NOT_COVERED_LEGS = {
     "ubuntu-latest": ("python-quality",),
-    "windows-latest": ("python-quality",),
 }
 
 ENV_GATE = "sync"

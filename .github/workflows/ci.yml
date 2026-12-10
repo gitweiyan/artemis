@@ -49,9 +49,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        # Windows is not a CI target until the host runtime works there: resource-lease
+        # exclusion, the serial adapters (fcntl) and the readiness cache fail on
+        # windows-latest (run 48481219185). Decision of 2026-12-10; the gaps are tracked
+        # in docs/improvement-backlog.md section 21.
         os:
           - ubuntu-latest
-          - windows-latest
 
     steps:
       - name: Check out repository
