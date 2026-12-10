@@ -6,6 +6,7 @@
 
 > M1-B.1-SUP-01 的 SR-01～SR-04 已实施：88 个文件格式化（逐文件 AST 等价）、16 处宽泛捕获收窄、2 处 type-ignore 根除、`_park_pointer()` 的类型修复、测试不再依赖残留凭据。
 > 结果：`pytest` = **4656 passed, 0 failed**（230 s）；quality ratchet = 774 / 0 / 18；pyright = 20 个错误 / 7 个文件（都是已提交基线）。`ruff format --check .` 只剩 2 个文件：`tools/tap_center_stress.py` 与 `tests/unit/tools/test_tap_center_stress.py`，它们带着未提交的工作；那次提交落盘并格式化之后，格式门禁才会转绿。
+> 2026-12-10 补记：`make gate @ 6fa601b` PASS（4666 passed）；CI 的 `python-quality` 矩阵收窄到 ubuntu（`6fa601b`，Windows 宿主暂不支持，台账 §21），收窄后的运行 `48484449312` 四个 Job 全部通过。
 
 ## 2026-12-10 干净环境门禁（`make gate`，`5b56ea6`）
 

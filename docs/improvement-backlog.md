@@ -528,3 +528,17 @@ I5 与 §16 I10（不可达判定）是同一项；I3/I4/I6 是本轮新出现�
 
 本轮已落地（不计入待决策，仅记录）：`f01245d` 停车首次实现（无效）、`d18f808` 改走 `control_for`、
 `tools/tap_center_stress.py`（HID 长跑脚本）、`docs/verification-20261203-adr022.html`（验证记录）。
+
+## 21. 2026-12-10 CI 首次触达测试步骤：Windows 宿主缺口
+
+来源：GitHub Actions 运行 `48481219185`（`d09409d`）。`windows-latest` 的 Python Job 第一次跑完测试步骤：6 failed / 4660 passed。逐条错误见 `docs/requirements/20261208-M1-B.1-SUP-01-verification-report.md` §6。
+
+**一句话**：Windows 上宿主运行时有 1 个已证实的缺陷和 2 个未定位的差异，串口控制路径依赖 POSIX。工程负责人 2026-12-10 决定：Windows 暂不作为受支持的宿主平台，CI 的 `python-quality` 矩阵收窄到 `ubuntu-latest`（`6fa601b`，收窄后运行 `48484449312` 四个 Job 全部通过）。以下三项在修复并验证之前，不得声称 Windows 宿主可用。
+
+| 项 | 内容 | 状态 |
+|---|---|---|
+| W1 | **宿主资源租约的互斥在 Windows 上没有生效**：`tests/unit/runtime/test_resource_lease_processes.py::test_two_processes_cannot_hold_the_same_resource` 里，第二个进程拿到了第一个进程已持有的 `uvc:…/capture` 租约。涉及 ADR-011 的保证；根因未定位 | 未开始 |
+| W2 | **串口控制路径依赖 `fcntl`**：`artemis/adapters/serial.py:34` 与 `artemis/adapters/legacy_control.py:192` 延迟导入 `fcntl`，Windows 没有这个模块；`tests/unit/reflex/test_control_ack.py` 的 3 个用例另报 `Bad file descriptor`，测试替身依赖 POSIX 文件描述符 | 未开始 |
+| W3 | **就绪探测缓存的行为与平台相关**：`tests/unit/core/test_diagnostics.py::test_readiness_engine_reuses_cache_until_forced` 在 Windows 上探测只被调用 1 次（期望 2 次）；根因未定位 | 未开始 |
+
+**与既有记录的关系**：SUP-01 的 QD-07 修的是一处测试里硬编码的 Windows 路径，不涉及以上三项。本节不改变 ADR-011 的契约，只登记它在 Windows 上尚未成立。
