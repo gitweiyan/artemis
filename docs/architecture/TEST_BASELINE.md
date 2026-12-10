@@ -2,6 +2,12 @@
 
 > 当前实现架构见 [`CURRENT_ARCHITECTURE.md`](CURRENT_ARCHITECTURE.md)。
 
+## 2026-12-10 干净环境门禁（`make gate`，`5b56ea6`）
+
+> 首次用 `scripts/clean_gate.py` 在临时 worktree、移除凭据的环境里执行 CI `architecture` 与 `python-quality` Job 的同一组命令（macOS；Linux 与 Windows 运行器未覆盖）。
+> 结果：**FAIL**。`pytest` = **2 failed, 4597 passed, 21 skipped**（另有 8 deselected），232 s，覆盖率 72.34%；`ruff format --check .` 有 90 个文件待格式化；quality ratchet = 790 / 0 / 20（基线 774 / 0 / 18）；pyright 在 `artemis/agents/validator/execution_loop.py` 多出 1 个错误。
+> 两条失败：`test_flash_config_and_builder`（缺 `GOOGLE_API_KEY`）与 `test_the_identity_carries_no_credential_material`（哨兵值碰撞）。以上全部已登记为 `docs/requirements/20261208-M1-B.1-SUP-01-product-plan.md` 的质量债务；在该任务完成前，这就是干净环境下的当前基线。
+
 ## 2026-11-16 复测（`a888827`）
 
 > `uv run pytest tests/unit -q` = **3950 passed, 9 skipped**, 144.75s；`ruff check` 全过；`quality_ratchet` = 773/0/18。
