@@ -19,6 +19,7 @@ integration and end-to-end trees remain directly runnable, and receive stable
 markers here so callers can select them without relying on filename patterns.
 """
 
+import os
 from pathlib import Path
 
 import pytest
@@ -65,3 +66,50 @@ def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
             item.add_marker(pytest.mark.integration)
         if "e2e" in parts:
             item.add_marker(pytest.mark.e2e)
+
+
+# --- Provider credentials -----------------------------------------------------------------
+# ``AgentConfigBuilder.build()`` and ``Agent()`` validate the process-level provider key, so a
+# test that only exercises configuration wiring still needs one. Tests ask for it by name;
+# nothing here reads a developer's .env or a real key.
+SYNTHETIC_GOOGLE_KEY = "synthetic-unit-test-google-key-9d41c7e2-not-real"
+CREDENTIAL_FIELDS = (
+    "OPENAI_API_KEY",
+    "GOOGLE_API_KEY",
+    "GEMINI_API_KEY",
+    "GCP_API_KEY",
+    "ANTHROPIC_API_KEY",
+    "XAI_API_KEY",
+    "OPEN_ROUTER_API_KEY",
+)
+
+
+@pytest.fixture
+def synthetic_llm_credentials(monkeypatch):
+    """Synthetic provider credential for tests whose path validates provider keys."""
+    from pydantic import SecretStr
+
+    from artemis.config import settings
+
+    monkeypatch.setattr(settings, "GOOGLE_API_KEY", SecretStr(SYNTHETIC_GOOGLE_KEY))
+    return SYNTHETIC_GOOGLE_KEY
+
+
+@pytest.fixture
+def restore_credentials(request):
+    """Put the process credentials back as they were after a test that changes them."""
+    from artemis.config import settings
+
+    saved_env = {name: os.environ.get(name) for name in CREDENTIAL_FIELDS}
+    saved_settings = {name: getattr(settings, name) for name in CREDENTIAL_FIELDS}
+
+    def _restore():
+        for name, value in saved_env.items():
+            if value is None:
+                os.environ.pop(name, None)
+            else:
+                os.environ[name] = value
+        for name, value in saved_settings.items():
+            setattr(settings, name, value)
+
+    request.addfinalizer(_restore)

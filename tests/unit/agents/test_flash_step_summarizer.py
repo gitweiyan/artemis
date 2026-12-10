@@ -30,6 +30,9 @@ from artemis.agents.flash.summarizer import (
 from artemis.context import ArtemisContext
 from artemis.sdk.builders import Builders
 
+# Configuration wiring validates the process-level provider key; the fixture supplies a synthetic one.
+pytestmark = pytest.mark.usefixtures("synthetic_llm_credentials")
+
 
 @pytest.fixture
 def mock_context():

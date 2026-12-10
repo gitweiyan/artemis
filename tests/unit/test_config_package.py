@@ -46,6 +46,9 @@ from artemis.config import (
     write_ls_address,
 )
 
+# Configuration wiring validates the process-level provider key; the fixture supplies a synthetic one.
+pytestmark = pytest.mark.usefixtures("synthetic_llm_credentials")
+
 
 def test_paths_and_directories():
     """Verify central path resolution."""
@@ -78,7 +81,7 @@ def test_config_file_resolver():
         get_config_path("non_existent_config_12345.json")
 
 
-def test_settings_and_api_key_fallbacks(monkeypatch):
+def test_settings_and_api_key_fallbacks(monkeypatch, restore_credentials):
     """Test Settings model, API key fallbacks, and get/set methods."""
     monkeypatch.delenv("GOOGLE_API_KEY", raising=False)
     monkeypatch.delenv("GEMINI_API_KEY", raising=False)

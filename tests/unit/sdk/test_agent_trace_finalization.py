@@ -21,6 +21,9 @@ from artemis.context import DeviceContext, DevicePlatform
 from artemis.runtime.device_lock import DeviceBusyError
 from third_party.mobile_use.sdk.types.exceptions import AgentError
 
+# Configuration wiring validates the process-level provider key; the fixture supplies a synthetic one.
+pytestmark = pytest.mark.usefixtures("synthetic_llm_credentials")
+
 
 @pytest.mark.asyncio
 async def test_trace_finalization_failure_does_not_escape():

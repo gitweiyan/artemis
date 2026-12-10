@@ -22,6 +22,9 @@ import pytest
 
 from artemis.drivers.ios.config import IosConfigError, ios_device_context
 
+# Configuration wiring validates the process-level provider key; the fixture supplies a synthetic one.
+pytestmark = pytest.mark.usefixtures("synthetic_llm_credentials")
+
 
 def test_ios_is_a_first_class_device_platform():
     from third_party.mobile_use.context import DeviceContext, DevicePlatform

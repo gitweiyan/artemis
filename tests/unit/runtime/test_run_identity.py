@@ -113,16 +113,21 @@ def test_provider_tiers_name_the_configured_provider_per_node():
         assert not re.search(r"key|token|secret|password|@|http", provider, re.I), provider
 
 
-def test_the_identity_carries_no_credential_material():
+SYNTHETIC_OPENAI_KEY = "synthetic-openai-key-5c1d8e2f-9b7a-4c3e-not-a-real-credential"
+
+
+def test_the_identity_carries_no_credential_material(monkeypatch, synthetic_llm_credentials):
     """A file next to the run's traces is read, copied and attached to reports.
 
     ``settings`` holds credentials as ``SecretStr``, so unwrap before looking: a
-    check that only compares ``str`` values passes vacuously.
+    check that only compares ``str`` values passes vacuously. Both credentials are
+    injected here, so the sweep has to find one or the test fails.
     """
     from artemis.config import settings
 
+    monkeypatch.setenv("OPENAI_API_KEY", SYNTHETIC_OPENAI_KEY)
     payload = json.dumps(_module().startup_identity(profile="pro"), ensure_ascii=False)
-    secrets = []
+    secrets = [SYNTHETIC_OPENAI_KEY]
     for name in dir(settings):
         if not re.search(r"key|token|secret", name, re.I):
             continue
@@ -130,9 +135,9 @@ def test_the_identity_carries_no_credential_material():
         unwrapped = value.get_secret_value() if hasattr(value, "get_secret_value") else value
         if isinstance(unwrapped, str) and len(unwrapped) >= 8:
             secrets.append(unwrapped)
+    assert synthetic_llm_credentials in secrets, "the settings sweep checked no credential"
     for secret in secrets:
         assert secret not in payload
-    assert os.environ.get("OPENAI_API_KEY", "x") not in payload
 
 
 # --------------------------------------------------------------------------- #
@@ -216,21 +221,53 @@ def test_a_sessionless_context_still_reports_the_identity(tmp_path, monkeypatch,
 # --------------------------------------------------------------------------- #
 
 
+def _git_environment(repo) -> dict[str, str]:
+    """Isolate the temporary repository from the developer's global git configuration.
+
+    ``PATH`` (and ``SYSTEMROOT`` where the host has it) come from the host so ``git`` is found
+    on every platform; nothing else does.
+    """
+    environment = {
+        "PATH": os.environ["PATH"],
+        "HOME": str(repo),
+        "GIT_AUTHOR_NAME": "t",
+        "GIT_AUTHOR_EMAIL": "t@example.com",
+        "GIT_COMMITTER_NAME": "t",
+        "GIT_COMMITTER_EMAIL": "t@example.com",
+    }
+    if "SYSTEMROOT" in os.environ:
+        environment["SYSTEMROOT"] = os.environ["SYSTEMROOT"]
+    return environment
+
+
 def _git(repo, *args: str) -> None:
     subprocess.run(
         ["git", "-C", str(repo), *args],
         check=True,
         capture_output=True,
         text=True,
-        env={
-            "PATH": "/usr/bin:/bin:/usr/local/bin",
-            "HOME": str(repo),
-            "GIT_AUTHOR_NAME": "t",
-            "GIT_AUTHOR_EMAIL": "t@example.com",
-            "GIT_COMMITTER_NAME": "t",
-            "GIT_COMMITTER_EMAIL": "t@example.com",
-        },
+        env=_git_environment(repo),
     )
+
+
+def test_the_temporary_repository_gets_the_host_path_and_nothing_else(tmp_path, monkeypatch):
+    monkeypatch.setenv("PATH", "/host/bin")
+    monkeypatch.setenv("SYSTEMROOT", "C:\\Windows")
+    monkeypatch.setenv("HOME", "/developer/home")
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", "/developer/gitconfig")
+    environment = _git_environment(tmp_path)
+    assert environment["PATH"] == "/host/bin"
+    assert environment["SYSTEMROOT"] == "C:\\Windows"
+    assert environment["HOME"] == str(tmp_path)
+    assert set(environment) == {
+        "PATH",
+        "SYSTEMROOT",
+        "HOME",
+        "GIT_AUTHOR_NAME",
+        "GIT_AUTHOR_EMAIL",
+        "GIT_COMMITTER_NAME",
+        "GIT_COMMITTER_EMAIL",
+    }
 
 
 @pytest.fixture
@@ -287,7 +324,9 @@ def test_code_identity_bounds_the_path_list(temp_repo):
 # --------------------------------------------------------------------------- #
 
 
-def test_preparing_a_run_records_its_identity_before_any_device_work(tmp_path, monkeypatch):
+def test_preparing_a_run_records_its_identity_before_any_device_work(
+    tmp_path, monkeypatch, synthetic_llm_credentials
+):
     """``Agent._prepare_tracing`` is the first moment that has both a session
     directory and no device work behind it: it runs straight after the device lock
     is acquired and before the screen client, the app install and the recording."""
