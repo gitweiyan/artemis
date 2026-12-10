@@ -3,14 +3,14 @@
 from __future__ import annotations
 
 import os
-import pty
 import sys
 
 import pytest
 
 from artemis.adapters.serial import SerialTransport
 
-pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="pty is POSIX-only")
+# `pty` imports `termios`, which only exists where a pseudo-terminal does.
+pty = pytest.importorskip("pty", reason="pty is POSIX-only")
 
 
 def test_write_and_read_roundtrip_on_a_pty():

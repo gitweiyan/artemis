@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import os
-import pty
 import select
 import sys
 import threading
@@ -12,7 +11,8 @@ import pytest
 
 from artemis.adapters.esp32_control import Esp32BridgeControl
 
-pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="pty is POSIX-only")
+# `pty` imports `termios`, which only exists where a pseudo-terminal does.
+pty = pytest.importorskip("pty", reason="pty is POSIX-only")
 
 
 HELLO = (

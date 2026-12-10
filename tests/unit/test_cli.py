@@ -16,6 +16,18 @@
 
 from typer.testing import CliRunner
 from artemis.interfaces.cli.main import app
+import re
+
+
+def _plain(output: str) -> str:
+    """Help text without terminal styling.
+
+    Typer forces colours when it sees ``GITHUB_ACTIONS`` (``typer/rich_utils.py``), and the
+    styles split option names with escape sequences. These tests assert on the words, not
+    on the colour of the runner.
+    """
+    return re.sub(r"\x1b\[[0-9;]*m", "", output)
+
 
 runner = CliRunner()
 
@@ -24,12 +36,12 @@ def test_cli_help():
     """Verify top-level CLI help returns status 0 and lists core subcommands."""
     result = runner.invoke(app, ["--help"])
     assert result.exit_code == 0
-    assert "Artemis: Autonomous Multimodal Android Agent" in result.output
-    assert "run" in result.output
-    assert "batch" in result.output
-    assert "server" in result.output
-    assert "trace" in result.output
-    assert "mcp" in result.output
+    assert "Artemis: Autonomous Multimodal Android Agent" in _plain(result.output)
+    assert "run" in _plain(result.output)
+    assert "batch" in _plain(result.output)
+    assert "server" in _plain(result.output)
+    assert "trace" in _plain(result.output)
+    assert "mcp" in _plain(result.output)
 
 
 def test_cli_version():
@@ -43,21 +55,21 @@ def test_cli_run_help():
     """Verify 'artemis run --help' displays execution options."""
     result = runner.invoke(app, ["run", "--help"])
     assert result.exit_code == 0
-    assert "--profile" in result.output
-    assert "--locked-app" in result.output
-    assert "--traces-path" in result.output
-    assert "--verification-level" in result.output
-    assert "--explorer-pro-mode" in result.output
+    assert "--profile" in _plain(result.output)
+    assert "--locked-app" in _plain(result.output)
+    assert "--traces-path" in _plain(result.output)
+    assert "--verification-level" in _plain(result.output)
+    assert "--explorer-pro-mode" in _plain(result.output)
 
 
 def test_cli_batch_help():
     """Verify 'artemis batch --help' displays batch options."""
     result = runner.invoke(app, ["batch", "--help"])
     assert result.exit_code == 0
-    assert "--file" in result.output
-    assert "--delay" in result.output
-    assert "--verification-level" in result.output
-    assert "--explorer-pro-mode" in result.output
+    assert "--file" in _plain(result.output)
+    assert "--delay" in _plain(result.output)
+    assert "--verification-level" in _plain(result.output)
+    assert "--explorer-pro-mode" in _plain(result.output)
 
 
 def test_cli_batch_forwards_pro_tuning_in_standalone_mode(monkeypatch):
@@ -157,16 +169,16 @@ def test_cli_trace_help():
     """Verify 'artemis trace --help' lists trace subcommands."""
     result = runner.invoke(app, ["trace", "--help"])
     assert result.exit_code == 0
-    assert "list" in result.output
-    assert "view" in result.output
+    assert "list" in _plain(result.output)
+    assert "view" in _plain(result.output)
 
 
 def test_cli_mcp_help():
     """Verify 'artemis mcp --help' lists server options."""
     result = runner.invoke(app, ["mcp", "--help"])
     assert result.exit_code == 0
-    assert "--type" in result.output
-    assert "--generate-config" in result.output
+    assert "--type" in _plain(result.output)
+    assert "--generate-config" in _plain(result.output)
 
 
 def test_cli_mcp_generate_config():
@@ -529,26 +541,26 @@ def test_cli_restart_help():
     """Verify 'artemis restart --help' displays lifecycle options."""
     result = runner.invoke(app, ["restart", "--help"])
     assert result.exit_code == 0
-    assert "--port" in result.output
-    assert "--host" in result.output
-    assert "--force" in result.output
-    assert "--daemon" in result.output
-    assert "--open" in result.output
+    assert "--port" in _plain(result.output)
+    assert "--host" in _plain(result.output)
+    assert "--force" in _plain(result.output)
+    assert "--daemon" in _plain(result.output)
+    assert "--open" in _plain(result.output)
 
 
 def test_cli_stop_help():
     """Verify 'artemis stop --help' displays stop options."""
     result = runner.invoke(app, ["stop", "--help"])
     assert result.exit_code == 0
-    assert "--port" in result.output
-    assert "--force" in result.output
+    assert "--port" in _plain(result.output)
+    assert "--force" in _plain(result.output)
 
 
 def test_cli_status_help():
     """Verify 'artemis status --help' displays status options."""
     result = runner.invoke(app, ["status", "--help"])
     assert result.exit_code == 0
-    assert "--port" in result.output
+    assert "--port" in _plain(result.output)
 
 
 def test_cli_status_offline(monkeypatch):
